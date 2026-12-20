@@ -132,7 +132,7 @@ target_compile_features(RMG-K-iOS PRIVATE cxx_std_20)
 target_compile_options(RMG-K-iOS PRIVATE -fobjc-arc)
 target_include_directories(RMG-K-iOS PRIVATE "${CMAKE_SOURCE_DIR}/Source")
 target_link_libraries(RMG-K-iOS PRIVATE RMG-Core SDL3::SDL3
-    "-framework UIKit" "-framework UniformTypeIdentifiers" "-framework OpenGLES")
+    "-framework UIKit" "-framework UniformTypeIdentifiers" "-framework OpenGLES" "-framework QuartzCore")
 set_target_properties(RMG-K-iOS PROPERTIES
     OBJCXX_STANDARD 20
     OBJCXX_STANDARD_REQUIRED YES
