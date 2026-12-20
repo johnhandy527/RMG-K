@@ -1102,7 +1102,7 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
 #ifdef NETPLAY
     const bool syncedNetplay = netplay &&
         (address == "KAILLERA" || address.rfind("GEKKO|", 0) == 0 || address.rfind("LOBBY|", 0) == 0);
-    const bool kailleraAppleCrossplay = netplay && address == "KAILLERA" && CoreKailleraAppleCrossplayEnabled();
+    const bool kailleraAppleCrossplay = syncedNetplay && CoreKailleraAppleCrossplayEnabled();
 #else
     const bool syncedNetplay = false;
     const bool kailleraAppleCrossplay = false;
@@ -1341,7 +1341,7 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
             }
             else
             {
-                CoreSettingsSetValue(SettingsID::Core_CPU_Emulator, 2);
+                CoreSettingsSetValue(SettingsID::Core_CPU_Emulator, kailleraAppleCrossplay ? 1 : 2);
                 netplay_ret = rmgk_gekko::start_p2p_session("rmgk-gekko",
                     2, static_cast<int>(sizeof(uint32_t)), player, static_cast<unsigned short>(port),
                     remoteAddress.c_str(), static_cast<unsigned short>(remotePort), frameDelay, predictionWindow);
@@ -1377,7 +1377,7 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
             }
             else
             {
-                CoreSettingsSetValue(SettingsID::Core_CPU_Emulator, 2);
+                CoreSettingsSetValue(SettingsID::Core_CPU_Emulator, kailleraAppleCrossplay ? 1 : 2);
                 // Size the session by the highest occupied SEAT, not the player
                 // count. Seats are N64 controller ports and the lobby lets them
                 // be sparse — two players in P1 and P3 is a 3-port session with

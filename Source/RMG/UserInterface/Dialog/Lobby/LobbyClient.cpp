@@ -20,6 +20,7 @@
 #endif
 
 #include "LobbyClient.hpp"
+#include <RMG-Core/Kaillera.hpp>
 
 #include <RMG-Core/Cheats.hpp>
 #include <RMG-Core/Compression.hpp>
@@ -997,7 +998,8 @@ void LobbyClient::onWsConnected()
 
     QJsonObject data;
     data["username"]      = m_pendingUsername;
-    data["clientVersion"] = QString::fromStdString(CoreGetVersion());
+    const std::string clientVersion = (CoreKailleraAppleCrossplayEnabled() ? "I:" : "") + CoreGetVersion();
+    data["clientVersion"] = QString::fromStdString(clientVersion.substr(0, 32));
     // The WebSocket is connected by the time this slot runs, so its local
     // address reflects the route the OS actually chose for lobby traffic.
     const QString transport = detectTransportMedium(m_ws->localAddress());

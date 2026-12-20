@@ -10072,6 +10072,23 @@ void RollbackLobbyDialog::onMatchBegin(quint64 matchId, const QList<LobbyClient:
     m_gameClosingMatchId = 0;
     m_gameClosingDeadlineMs = 0;
 
+    if (CoreKailleraAppleCrossplayEnabled())
+    {
+        const QString expected = QString::fromStdString(("I:" + CoreGetVersion()).substr(0, 32));
+        for (const auto& peer : peers)
+        {
+            if (peer.peerId == m_client->selfUserId()) continue;
+            const auto user = m_client->users().constFind(peer.peerId);
+            if (user == m_client->users().constEnd() || user->clientVersion != expected)
+            {
+                m_currentMatchId = matchId;
+                m_awaitingEmulationStart = true;
+                abortMatchStart(tr("Every player must use the same RMG-K build with Apple crossplay enabled."));
+                return;
+            }
+        }
+    }
+
     QString iceError;
     if (!m_client->allIcePeersConnected(peers, &iceError))
     {

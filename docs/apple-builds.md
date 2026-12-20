@@ -61,4 +61,16 @@ The script preserves the existing signature. Use Xcode Organizer to export an ar
 3. Host a room on one peer. On the other peer, join the room labeled with the matching RMG-K version and `[Interpreter]`. Start the match.
 4. Check that each peer can control its own player, play through an active match, return to the room, and start again. Repeat with each platform hosting: iOS ↔ Windows, iOS ↔ Linux, macOS ↔ Windows, and macOS ↔ Linux.
 
-These rooms use the cached interpreter, GLideN64, and the HLE RSP on all peers. The stock desktop launch still uses the dynamic recompiler in regular Kaillera rooms. Interpreter rooms are labeled separately because mixing CPU backends can desync a match. The packaging and startup probes do not verify input exchange, performance, or synchronization in a live match.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1e1c9daa792d93ed906d592c4f7aa5c64d089df3c2898538afdae21950d89395 -->
+
+These rooms use the cached interpreter, GLideN64, and the HLE RSP on all peers. The stock desktop launch still uses the dynamic recompiler in regular Kaillera rooms. Interpreter rooms are labeled separately because mixing CPU backends can desync a match.
+
+On iOS, **Direct code** hosts or joins the desktop P2P connect-code service using standard netplay. The host can copy the code; both players select **Ready**. Desktop peers must launch with `--kaillera-apple-crossplay` and build from the same revision.
+
+Choose **Rollback** to connect to the GekkoNet lobby and host or join an interpreter room for the same ROM. Desktop peers must use the same revision and `--kaillera-apple-crossplay`. The iOS interface supports open rooms; password-protected rooms, ping-limited rooms, late joins and additional local players are not available. The default lobby uses an unencrypted WebSocket at its configured server address.
+
+Packaging and startup probes do not verify input exchange, performance, or synchronization in a live match.
+
+<!-- /coderabbit-ai-generated:v1 -->

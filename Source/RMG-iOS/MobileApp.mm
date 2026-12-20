@@ -2,6 +2,7 @@
 #import <QuartzCore/CAEAGLLayer.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#import "MobileLobby.hpp"
 #include "MobileVideo.hpp"
 #include "PeerTraversal.hpp"
 
@@ -78,7 +79,7 @@ std::string traversalAddress()
 + (Class)layerClass { return CAEAGLLayer.class; }
 @end
 
-@interface MobileController : UIViewController <UIDocumentPickerDelegate>
+@interface MobileController : UIViewController <UIDocumentPickerDelegate, MobileLobbyDelegate>
 - (void)setGameActive:(BOOL)active;
 - (void)updateControls;
 - (void)beginDirect:(BOOL)hosting;
@@ -94,6 +95,7 @@ std::string traversalAddress()
 {
     UIStackView* _menu;
     UISegmentedControl* _networkMode;
+    MobileLobby* _lobby;
     GameView* _game;
     UILabel* _status;
     UITextField* _server;
@@ -111,10 +113,14 @@ std::string traversalAddress()
     NSURL* _scopedROM;
     std::filesystem::path _rom;
     std::string _gameName;
+    std::string _romMd5;
     std::map<unsigned int, Room> _rooms;
     std::unique_ptr<PeerTraversal> _traversal;
     std::string _traversalAddress;
     std::uint64_t _nextP2PPing;
+    bool _probeLobby;
+    bool _probeLobbyRequested;
+    bool _lobbyMatch;
     bool _direct;
     bool _directPeer;
     bool _directModeKnown;
@@ -168,8 +174,10 @@ std::string traversalAddress()
     _stop.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_stop];
 
-    _networkMode = [[UISegmentedControl alloc] initWithItems:@[@"Server rooms", @"Direct code"]];
+    _networkMode = [[UISegmentedControl alloc] initWithItems:@[@"Server rooms", @"Direct code", @"Rollback"]];
     _networkMode.selectedSegmentIndex = 0;
+    _lobby = [[MobileLobby alloc] init];
+    _lobby.delegate = self;
     [_networkMode addTarget:self action:@selector(networkModeChanged) forControlEvents:UIControlEventValueChanged];
 
     _status = [[UILabel alloc] init];
@@ -244,6 +252,15 @@ std::string traversalAddress()
         NSString* result = success ? @"PASS\n" : [NSString stringWithFormat:@"FAIL: %@\n", message];
         [result writeToURL:[documents URLByAppendingPathComponent:@"bundle-probe.txt"]
                 atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
+    }
+    NSArray<NSString*>* arguments = NSProcessInfo.processInfo.arguments;
+    NSUInteger index = [arguments indexOfObject:@"--probe-lobby"];
+    if (success && index != NSNotFound && index + 1 < arguments.count)
+    {
+        _probeLobby = true;
+        NSString* url = [NSString stringWithFormat:@"ws://127.0.0.1:%@/ws", arguments[index + 1]];
+        [_lobby connectURL:url nickname:@"CIPlayer" romPath:@"/dev/null" romName:@"Fixture"
+                    romMD5:@"0123456789abcdef0123456789abcdef"];
     }
 }
 
@@ -340,21 +357,36 @@ std::string traversalAddress()
     [self.view endEditing:YES];
     _server.text = @"";
     _status.text = _networkMode.selectedSegmentIndex == 1 ?
-        @"Open a ROM, then host a code or join a desktop peer." : @"Open an N64 ROM and connect a game controller.";
+        @"Open a ROM, then host a code or join a desktop peer." :
+        (_networkMode.selectedSegmentIndex == 2 ? @"Open a ROM and connect to the rollback lobby." :
+            @"Open an N64 ROM and connect a game controller.");
     [self updateControls];
 }
 
 - (void)updateControls
 {
     const bool directMode = _networkMode.selectedSegmentIndex == 1;
+    const bool lobbyMode = _networkMode.selectedSegmentIndex == 2;
     _networkMode.enabled = !_connected && !_connecting && !_playing;
-    _server.placeholder = directMode ? @"Connect code" : @"Kaillera server address";
-    _port.hidden = directMode;
+    _server.placeholder = directMode ? @"Connect code" : (lobbyMode ? @"Lobby URL (optional)" : @"Kaillera server address");
+    _port.hidden = directMode || lobbyMode;
     _connect.hidden = directMode;
     [_host setTitle:directMode ? (_direct && _hosting ? @"Copy code" : @"Host code") : @"Host room" forState:UIControlStateNormal];
     [_join setTitle:directMode ? @"Join code" : @"Join room" forState:UIControlStateNormal];
     [_start setTitle:directMode ? (_directReady ? @"Not ready" : @"Ready") : @"Start match" forState:UIControlStateNormal];
     [_leave setTitle:directMode ? @"Disconnect" : @"Leave room" forState:UIControlStateNormal];
+    if (lobbyMode)
+    {
+        _choose.enabled = _initialized && !_playing && !_connected && !_connecting;
+        _play.enabled = _choose.enabled && !_rom.empty();
+        _server.enabled = _nickname.enabled = !_connected && !_connecting;
+        _connect.enabled = _initialized && !_connecting && !_playing && !_lobby.busy && (!_rom.empty() || _connected);
+        [_connect setTitle:_connected ? @"Disconnect" : @"Connect" forState:UIControlStateNormal];
+        _host.enabled = _join.enabled = _connected && !_inRoom && !_playing;
+        _start.enabled = _connected && _inRoom && _hosting && !_playing;
+        _leave.enabled = _connected && _inRoom && !_playing && !_lobby.busy;
+        return;
+    }
     if (directMode)
     {
         _choose.enabled = _initialized && !_playing && !_connected && !_connecting;
@@ -405,6 +437,7 @@ std::string traversalAddress()
     _scopedROM = scoped ? url : nil;
     _rom = candidate;
     _gameName = settings.GoodName;
+    _romMd5 = settings.MD5;
     const std::string suffix = " (unknown rom)";
     if (_gameName.ends_with(suffix))
         _gameName.resize(_gameName.size() - suffix.size());
@@ -417,6 +450,17 @@ std::string traversalAddress()
 - (void)toggleConnection
 {
     [self.view endEditing:YES];
+    if (_networkMode.selectedSegmentIndex == 2)
+    {
+        if (_connected) { [_lobby disconnect]; return; }
+        if (_rom.empty() || _romMd5.empty() || bytes(_nickname.text).empty() || bytes(_nickname.text).size() > 20)
+        { _status.text = @"Open a ROM and enter a nickname of up to 20 bytes."; return; }
+        _connecting = true;
+        [self updateControls];
+        [_lobby connectURL:_server.text nickname:_nickname.text romPath:display(_rom.string())
+                    romName:display(_gameName) romMD5:display(_romMd5)];
+        return;
+    }
     if (_connected)
     {
         kaillera_disconnect(nullptr);
@@ -623,6 +667,7 @@ std::string traversalAddress()
 
 - (void)hostRoom
 {
+    if (_networkMode.selectedSegmentIndex == 2) { [_lobby createRoom]; return; }
     if (_networkMode.selectedSegmentIndex == 1)
     {
         if (_direct && _hosting && _traversal && _traversal->isOpen())
@@ -643,6 +688,7 @@ std::string traversalAddress()
 
 - (void)joinRoom:(UIButton*)sender
 {
+    if (_networkMode.selectedSegmentIndex == 2) { [self joinRollbackRoom:sender]; return; }
     if (_networkMode.selectedSegmentIndex == 1) { [self beginDirect:NO]; return; }
     UIAlertController* picker = [UIAlertController alertControllerWithTitle:@"Interpreter rooms"
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
@@ -678,6 +724,7 @@ std::string traversalAddress()
 
 - (void)startRoom
 {
+    if (_networkMode.selectedSegmentIndex == 2) { [_lobby startRoom]; return; }
     if (_direct)
     {
         if (!_start.enabled) return;
@@ -691,9 +738,65 @@ std::string traversalAddress()
 
 - (void)leaveRoom
 {
+    if (_networkMode.selectedSegmentIndex == 2) { [_lobby leaveRoom]; return; }
     if (_direct) { [self endDirect]; return; }
     kaillera_leave_game();
     [self setInRoom:NO];
+}
+
+- (void)joinRollbackRoom:(UIButton*)sender
+{
+    UIAlertController* picker = [UIAlertController alertControllerWithTitle:@"Rollback rooms"
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary* room in _lobby.rooms)
+    {
+        NSNumber* roomId = room[@"id"];
+        if (![roomId isKindOfClass:NSNumber.class]) continue;
+        NSString* title = [room[@"name"] isKindOfClass:NSString.class] ? room[@"name"] : @"Room";
+        [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            [self->_lobby joinRoom:roomId];
+        }]];
+    }
+    if (_lobby.rooms.count == 0) picker.message = @"No compatible rooms match this ROM and build.";
+    [picker addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+    picker.popoverPresentationController.sourceView = sender;
+    picker.popoverPresentationController.sourceRect = sender.bounds;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)lobbyStatus:(NSString*)status
+{
+    _status.text = status;
+    if (_probeLobby)
+    {
+        NSURL* documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        [status writeToURL:[documents URLByAppendingPathComponent:@"lobby-probe-status.txt"]
+                atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
+    }
+}
+- (void)lobbyChanged
+{
+    _connecting = false; _connected = _lobby.connected; _inRoom = _lobby.inRoom; _hosting = _lobby.hosting;
+    if (_probeLobby && _connected && !_probeLobbyRequested)
+    {
+        _probeLobbyRequested = true;
+        [_lobby createRoom];
+    }
+    if (_probeLobby && _inRoom && _hosting)
+    {
+        NSURL* documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        [@"PASS\n" writeToURL:[documents URLByAppendingPathComponent:@"lobby-probe.txt"]
+                  atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
+        _probeLobby = false;
+        [_lobby disconnect];
+    }
+    [self updateControls];
+}
+- (void)lobbyStartMatch:(NSString*)address player:(int)player
+{
+    if (!_active || _rom.empty() || _playing) { [_lobby finishMatch]; return; }
+    _lobbyMatch = true;
+    [self launchGame:player address:address port:0];
 }
 
 - (void)playOffline { [self launchGame:0]; }
@@ -711,6 +814,11 @@ std::string traversalAddress()
 }
 
 - (void)launchGame:(int)player
+{
+    [self launchGame:player address:player ? @"KAILLERA" : @"" port:-1];
+}
+
+- (void)launchGame:(int)player address:(NSString*)address port:(int)port
 {
     if (_playing)
         return;
@@ -733,10 +841,11 @@ std::string traversalAddress()
     }
 
     const auto rom = _rom;
-    std::thread([self, rom, player] {
+    const std::string netAddress = bytes(address);
+    std::thread([self, rom, player, netAddress, port] {
         @autoreleasepool
         {
-            NSString* error = CoreStartEmulation(rom, {}, player ? "KAILLERA" : "", -1, player) ?
+            NSString* error = CoreStartEmulation(rom, {}, netAddress, port, player) ?
                 nil : display(CoreGetError());
             dispatch_async(dispatch_get_main_queue(), ^{ [self finishGame:error online:player != 0]; });
         }
@@ -745,7 +854,8 @@ std::string traversalAddress()
 
 - (void)finishGame:(NSString*)error online:(BOOL)online
 {
-    if (online)
+    if (_lobbyMatch) { [_lobby finishMatch]; _lobbyMatch = false; }
+    else if (online)
     {
         CoreEndKailleraGame();
         n02::resetStateMachine();
@@ -757,6 +867,7 @@ std::string traversalAddress()
     _status.text = error ?: @"Game ended.";
     [self updateControls];
     if (!_active && _direct) [self endDirect];
+    if (!_active && _networkMode.selectedSegmentIndex == 2) [_lobby disconnect];
 }
 
 - (void)stopGame
@@ -765,7 +876,7 @@ std::string traversalAddress()
     {
         _stopRequested = true;
         if (_direct) p2p_request_game_abort();
-        else if (_connected) kaillera_request_game_abort();
+        else if (_connected && !_lobbyMatch) kaillera_request_game_abort();
         if ((CoreIsEmulationRunning() || CoreIsEmulationPaused()) && CoreStopEmulation())
             _stopRequested = false;
     }
@@ -775,12 +886,17 @@ std::string traversalAddress()
 {
     SDL_PumpEvents();
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+    if (_networkMode.selectedSegmentIndex == 2)
+    {
+        [_lobby tick];
+        if (_lobbyMatch && CoreIsEmulationRunning()) [_lobby notifyStarted];
+    }
     if (_playing)
     {
         if (_stopRequested && (CoreIsEmulationRunning() || CoreIsEmulationPaused()) && CoreStopEmulation())
             _stopRequested = false;
     }
-    else if (_connected && _active)
+    else if (_connected && _active && _networkMode.selectedSegmentIndex != 2)
     {
         n02::processStateMachineStep();
         if (_direct && _traversal)
@@ -803,6 +919,7 @@ std::string traversalAddress()
     {
         [self stopGame];
         if (_direct && !_playing) [self endDirect];
+        if (_networkMode.selectedSegmentIndex == 2 && !_playing) [_lobby disconnect];
     }
 }
 

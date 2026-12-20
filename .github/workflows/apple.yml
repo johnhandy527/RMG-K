@@ -109,7 +109,12 @@ jobs:
         if: matrix.sdk == 'iphonesimulator'
         run: |
           device="$(xcrun simctl create 'RMG-K CI' 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' 'com.apple.CoreSimulator.SimRuntime.iOS-26-4')"
-          trap 'xcrun simctl delete "$device"' EXIT
+          server_pid=""
+          cleanup() {
+            if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
+            xcrun simctl delete "$device"
+          }
+          trap cleanup EXIT
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$IOS_APP"
@@ -123,6 +128,27 @@ jobs:
           done
           cat "$data/Documents/bundle-probe.txt"
           grep -qx PASS "$data/Documents/bundle-probe.txt"
+          port_file="$RUNNER_TEMP/rmgk-lobby-probe-port"
+          python3 Tests/lobby_probe_server.py "$port_file" > "$RUNNER_TEMP/rmgk-lobby-probe.log" 2>&1 &
+          server_pid=$!
+          for attempt in {1..20}; do
+            [[ -s "$port_file" ]] && break
+            sleep 1
+          done
+          test -s "$port_file"
+          xcrun simctl terminate "$device" com.rmgk.emulator.ios || true
+          xcrun simctl launch "$device" com.rmgk.emulator.ios --probe-lobby "$(cat "$port_file")"
+          for attempt in {1..30}; do
+            [[ -f "$data/Documents/lobby-probe.txt" ]] && break
+            sleep 1
+          done
+          if [[ ! -f "$data/Documents/lobby-probe.txt" ]]; then
+            cat "$data/Documents/lobby-probe-status.txt" "$RUNNER_TEMP/rmgk-lobby-probe.log" || true
+            exit 1
+          fi
+          grep -qx PASS "$data/Documents/lobby-probe.txt"
+          wait "$server_pid"
+          server_pid=""
       - name: Archive the simulator app
         if: matrix.sdk == 'iphonesimulator'
         run: |
