@@ -10072,7 +10072,7 @@ void RollbackLobbyDialog::onMatchBegin(quint64 matchId, const QList<LobbyClient:
     m_gameClosingMatchId = 0;
     m_gameClosingDeadlineMs = 0;
 
-    if (CoreKailleraAppleCrossplayEnabled())
+    if (CoreApplePeerCrossplayEnabled())
     {
         const QString expected = QString::fromStdString(("I:" + CoreGetVersion()).substr(0, 32));
         for (const auto& peer : peers)

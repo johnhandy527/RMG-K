@@ -18,15 +18,26 @@ static bool s_AppleCrossplay = true;
 #else
 static bool s_AppleCrossplay = false;
 #endif
+#ifdef RMGK_IOS
+static bool s_ApplePeerCrossplay = true;
+#else
+static bool s_ApplePeerCrossplay = false;
+#endif
 
 CORE_EXPORT void CoreEnableKailleraAppleCrossplay(void)
 {
     s_AppleCrossplay = true;
+    s_ApplePeerCrossplay = true;
 }
 
 CORE_EXPORT bool CoreKailleraAppleCrossplayEnabled(void)
 {
     return s_AppleCrossplay;
+}
+
+CORE_EXPORT bool CoreApplePeerCrossplayEnabled(void)
+{
+    return s_ApplePeerCrossplay;
 }
 
 CORE_EXPORT std::string CoreGetKailleraServerAppName(void)

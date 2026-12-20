@@ -319,7 +319,7 @@ int main(int argc, char **argv)
     parser.addVersionOption();
 #ifdef NETPLAY
     QCommandLineOption crossplayOption("kaillera-apple-crossplay",
-        "Use the cached interpreter and join Interpreter rooms on Kaillera servers");
+        "Use the cached interpreter for Apple-compatible Kaillera and peer sessions");
     parser.addOption(crossplayOption);
 #endif
     QCommandLineOption bundleProbeOption("probe-bundle", "Check bundled core, plugins, and Kaillera initialization");

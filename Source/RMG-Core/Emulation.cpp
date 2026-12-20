@@ -1102,7 +1102,9 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
 #ifdef NETPLAY
     const bool syncedNetplay = netplay &&
         (address == "KAILLERA" || address.rfind("GEKKO|", 0) == 0 || address.rfind("LOBBY|", 0) == 0);
-    const bool kailleraAppleCrossplay = syncedNetplay && CoreKailleraAppleCrossplayEnabled();
+    const bool kailleraAppleCrossplay = syncedNetplay &&
+        (address == "KAILLERA" && n02::getActiveMode() == 1 ?
+            CoreKailleraAppleCrossplayEnabled() : CoreApplePeerCrossplayEnabled());
 #else
     const bool syncedNetplay = false;
     const bool kailleraAppleCrossplay = false;

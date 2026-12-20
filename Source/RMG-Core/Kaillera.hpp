@@ -19,6 +19,8 @@
 // All peers in an Apple compatible server room use the cached interpreter.
 CORE_EXPORT void CoreEnableKailleraAppleCrossplay(void);
 CORE_EXPORT bool CoreKailleraAppleCrossplayEnabled(void);
+// Peer sessions use the Apple-compatible interpreter only when explicitly selected on desktop.
+CORE_EXPORT bool CoreApplePeerCrossplayEnabled(void);
 CORE_EXPORT std::string CoreGetKailleraServerAppName(void);
 
 namespace CoreKaillera

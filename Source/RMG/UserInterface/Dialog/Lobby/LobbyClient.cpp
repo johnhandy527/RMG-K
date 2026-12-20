@@ -998,7 +998,7 @@ void LobbyClient::onWsConnected()
 
     QJsonObject data;
     data["username"]      = m_pendingUsername;
-    const std::string clientVersion = (CoreKailleraAppleCrossplayEnabled() ? "I:" : "") + CoreGetVersion();
+    const std::string clientVersion = (CoreApplePeerCrossplayEnabled() ? "I:" : "") + CoreGetVersion();
     data["clientVersion"] = QString::fromStdString(clientVersion.substr(0, 32));
     // The WebSocket is connected by the time this slot runs, so its local
     // address reflects the route the OS actually chose for lobby traffic.
