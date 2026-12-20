@@ -21,6 +21,8 @@ bool p2p_core_connect(char * ip, int port);
 void p2p_print_core_status();
 void p2p_retransmit();
 void p2p_drop_game();
+// Interrupt a blocked frame or startup wait without taking the transport lock.
+void p2p_request_game_abort();
 void p2p_set_ready(bool bx);
 void p2p_ping();
 void p2p_send_chat(char * xxx);

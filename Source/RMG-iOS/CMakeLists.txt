@@ -127,7 +127,7 @@ set(resources
     "${THIRD_PARTY}/SDL_GameControllerDB/gamecontrollerdb.txt"
     "${THIRD_PARTY}/mupen64plus-video-GLideN64/ini/GLideN64.custom.ini")
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/Data)
-add_executable(RMG-K-iOS MACOSX_BUNDLE MobileApp.mm MobileVideo.mm ${resources})
+add_executable(RMG-K-iOS MACOSX_BUNDLE MobileApp.mm MobileVideo.mm PeerTraversal.cpp ${resources})
 target_compile_features(RMG-K-iOS PRIVATE cxx_std_20)
 target_compile_options(RMG-K-iOS PRIVATE -fobjc-arc)
 target_include_directories(RMG-K-iOS PRIVATE "${CMAKE_SOURCE_DIR}/Source")

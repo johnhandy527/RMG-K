@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "MobileVideo.hpp"
+#include "PeerTraversal.hpp"
 
 #include <RMG-Core/CachedRomHeaderAndSettings.hpp>
 #include <RMG-Core/Core.hpp>
@@ -18,9 +19,14 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <kcore/kaillera_core.h>
+#include <core/p2p_core.h>
+#include <arpa/inet.h>
+#include <netdb.h>
 #include <n02_client.h>
 
 #include <algorithm>
+#include <chrono>
+#include <memory>
 #include <map>
 #include <string>
 #include <thread>
@@ -43,6 +49,26 @@ std::string bytes(NSString* value)
     const char* data = value.UTF8String;
     return data ? data : "";
 }
+
+std::uint64_t nowMillis()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string traversalAddress()
+{
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* results = nullptr;
+    if (getaddrinfo("nat.smash64.net", nullptr, &hints, &results) != 0 || !results) return {};
+    char address[INET_ADDRSTRLEN]{};
+    const auto* peer = reinterpret_cast<const sockaddr_in*>(results->ai_addr);
+    const bool ok = inet_ntop(AF_INET, &peer->sin_addr, address, sizeof(address)) != nullptr;
+    freeaddrinfo(results);
+    return ok ? address : std::string{};
+}
 }
 
 @interface GameView : UIView
@@ -54,11 +80,20 @@ std::string bytes(NSString* value)
 
 @interface MobileController : UIViewController <UIDocumentPickerDelegate>
 - (void)setGameActive:(BOOL)active;
+- (void)updateControls;
+- (void)beginDirect:(BOOL)hosting;
+- (void)endDirect;
+- (void)directPeerJoined;
+- (void)directPeerLeft;
+- (void)directHostedGame:(NSString*)game;
+- (void)directMessage:(NSString*)message;
+- (void)directPeerVersion:(NSString*)version;
 @end
 
 @implementation MobileController
 {
     UIStackView* _menu;
+    UISegmentedControl* _networkMode;
     GameView* _game;
     UILabel* _status;
     UITextField* _server;
@@ -77,6 +112,14 @@ std::string bytes(NSString* value)
     std::filesystem::path _rom;
     std::string _gameName;
     std::map<unsigned int, Room> _rooms;
+    std::unique_ptr<PeerTraversal> _traversal;
+    std::string _traversalAddress;
+    std::uint64_t _nextP2PPing;
+    bool _direct;
+    bool _directPeer;
+    bool _directModeKnown;
+    bool _directGameMatches;
+    bool _directReady;
     bool _initialized;
     bool _connecting;
     bool _connected;
@@ -125,6 +168,10 @@ std::string bytes(NSString* value)
     _stop.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_stop];
 
+    _networkMode = [[UISegmentedControl alloc] initWithItems:@[@"Server rooms", @"Direct code"]];
+    _networkMode.selectedSegmentIndex = 0;
+    [_networkMode addTarget:self action:@selector(networkModeChanged) forControlEvents:UIControlEventValueChanged];
+
     _status = [[UILabel alloc] init];
     _status.numberOfLines = 3;
     _status.text = @"Open an N64 ROM and connect a game controller.";
@@ -148,7 +195,7 @@ std::string bytes(NSString* value)
     actions.distribution = UIStackViewDistributionFillEqually;
     UIStackView* roomActions = [[UIStackView alloc] initWithArrangedSubviews:@[_host, _join, _start, _leave]];
     roomActions.distribution = UIStackViewDistributionFillEqually;
-    _menu = [[UIStackView alloc] initWithArrangedSubviews:@[_status, address, _nickname, actions, roomActions]];
+    _menu = [[UIStackView alloc] initWithArrangedSubviews:@[_status, _networkMode, address, _nickname, actions, roomActions]];
     _menu.axis = UILayoutConstraintAxisVertical;
     _menu.spacing = 8;
     _menu.translatesAutoresizingMaskIntoConstraints = NO;
@@ -204,6 +251,40 @@ std::string bytes(NSString* value)
 {
     __weak MobileController* weakSelf = self;
     n02::UICallbacks callbacks{};
+    callbacks.p2pPeerJoinedCallback = [weakSelf] {
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf directPeerJoined]; });
+    };
+    callbacks.p2pPeerLeftCallback = [weakSelf] {
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf directPeerLeft]; });
+    };
+    callbacks.p2pPeerInfoCallback = [weakSelf](char*, char* app) {
+        NSString* value = display(app ? app : "");
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf directPeerVersion:value]; });
+    };
+    callbacks.p2pHostedGameCallback = [weakSelf](char* game) {
+        NSString* value = display(game ? game : "");
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf directHostedGame:value]; });
+    };
+    callbacks.p2pChatCallback = [weakSelf](char*, char* message) {
+        NSString* value = display(message ? message : "");
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf directMessage:value]; });
+    };
+    callbacks.p2pEndGameCallback = [weakSelf] {
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf stopGame]; });
+    };
+    callbacks.p2pSsrvPacketRecvCallback = [weakSelf](char* data, int length, void* source) {
+        if (!data || !source || length <= 0 || length > 2048) return;
+        const auto address = *static_cast<sockaddr_in*>(source);
+        const std::string packet(data, static_cast<std::size_t>(length));
+        MobileController* controller = weakSelf;
+        if (!controller || !controller->_traversal || address.sin_family != AF_INET ||
+            ntohs(address.sin_port) != 6364) return;
+        in_addr expected{};
+        if (inet_pton(AF_INET, controller->_traversalAddress.c_str(), &expected) != 1 ||
+            expected.s_addr != address.sin_addr.s_addr) return;
+        controller->_traversal->receive(packet, nowMillis());
+        [controller updateControls];
+    };
     callbacks.kailleraGameAddCallback = [weakSelf](char* name, unsigned int id, char* emulator, char*, char*, char) {
         [weakSelf setRoom:id name:name emulator:emulator];
     };
@@ -254,8 +335,37 @@ std::string bytes(NSString* value)
     });
 }
 
+- (void)networkModeChanged
+{
+    [self.view endEditing:YES];
+    _server.text = @"";
+    _status.text = _networkMode.selectedSegmentIndex == 1 ?
+        @"Open a ROM, then host a code or join a desktop peer." : @"Open an N64 ROM and connect a game controller.";
+    [self updateControls];
+}
+
 - (void)updateControls
 {
+    const bool directMode = _networkMode.selectedSegmentIndex == 1;
+    _networkMode.enabled = !_connected && !_connecting && !_playing;
+    _server.placeholder = directMode ? @"Connect code" : @"Kaillera server address";
+    _port.hidden = directMode;
+    _connect.hidden = directMode;
+    [_host setTitle:directMode ? (_direct && _hosting ? @"Copy code" : @"Host code") : @"Host room" forState:UIControlStateNormal];
+    [_join setTitle:directMode ? @"Join code" : @"Join room" forState:UIControlStateNormal];
+    [_start setTitle:directMode ? (_directReady ? @"Not ready" : @"Ready") : @"Start match" forState:UIControlStateNormal];
+    [_leave setTitle:directMode ? @"Disconnect" : @"Leave room" forState:UIControlStateNormal];
+    if (directMode)
+    {
+        _choose.enabled = _initialized && !_playing && !_connected && !_connecting;
+        _play.enabled = _choose.enabled && !_rom.empty();
+        _server.enabled = _nickname.enabled = !_connected && !_connecting;
+        _join.enabled = _initialized && !_playing && !_connected && !_connecting && !_rom.empty();
+        _host.enabled = _join.enabled || (_direct && _hosting && _traversal && _traversal->isOpen() && !_playing);
+        _start.enabled = _direct && _directPeer && _directModeKnown && _directGameMatches && !_playing;
+        _leave.enabled = _direct && !_playing;
+        return;
+    }
     _choose.enabled = _initialized && !_playing && !_inRoom && !_pendingRoom && !_connecting;
     _play.enabled = _choose.enabled && !_rom.empty() && !_connected;
     _connect.enabled = _initialized && !_connecting && !_playing;
@@ -357,8 +467,172 @@ std::string bytes(NSString* value)
     });
 }
 
+- (void)beginDirect:(BOOL)hosting
+{
+    if (!_initialized || _connecting || _connected || _rom.empty()) return;
+    [self.view endEditing:YES];
+    const std::string nickname = bytes(_nickname.text);
+    const std::string game = _gameName;
+    const std::string code = PeerTraversal::normalizeCode(bytes(_server.text));
+    if (nickname.empty() || nickname.size() > 31 || game.empty() || game.size() > 127 || (!hosting && code.empty()))
+    {
+        _status.text = @"Enter a nickname and a valid connect code; open the same ROM as your peer.";
+        return;
+    }
+    _connecting = true;
+    _status.text = @"Finding the connect-code service…";
+    [self updateControls];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        const std::string address = traversalAddress();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_connecting = false;
+            if (!self->_active || address.empty())
+            {
+                self->_status.text = @"Could not find the connect-code service.";
+                [self updateControls];
+                return;
+            }
+            std::string app = CoreGetKailleraServerAppName();
+            std::string user = nickname;
+            std::string selectedGame = hosting ? game : std::string{};
+            n02::resetStateMachine();
+            n02::activateMode(0);
+            if (!p2p_core_initialize(hosting, 0, app.data(), selectedGame.data(), user.data()))
+            {
+                n02::activateMode(1);
+                self->_status.text = @"Could not open the peer-to-peer socket.";
+                [self updateControls];
+                return;
+            }
+            self->_traversalAddress = address;
+            self->_direct = self->_connected = true;
+            self->_hosting = hosting;
+            self->_directPeer = self->_directReady = false;
+            self->_directModeKnown = self->_directGameMatches = hosting;
+            __weak MobileController* weakSelf = self;
+            self->_traversal = std::make_unique<PeerTraversal>(
+                [weakSelf](const std::string& message) {
+                    MobileController* controller = weakSelf;
+                    if (!controller) return;
+                    std::string packet = message, server = controller->_traversalAddress;
+                    p2p_send_ssrv_packet(packet.data(), static_cast<int>(packet.size()), server.data(), 6364);
+                },
+                [](const std::string& ip, int port, const std::string& token) {
+                    in_addr parsed{};
+                    if (inet_pton(AF_INET, ip.c_str(), &parsed) != 1) return;
+                    std::string address = ip, packet = "N02TRAV1|PUNCH|" + token;
+                    for (int i = 0; i < 10; ++i)
+                        p2p_send_ssrv_packet(packet.data(), static_cast<int>(packet.size()), address.data(), port);
+                },
+                [](const std::string& ip, int port) {
+                    in_addr parsed{};
+                    if (inet_pton(AF_INET, ip.c_str(), &parsed) != 1) return false;
+                    std::string address = ip;
+                    return p2p_core_connect(address.data(), port);
+                },
+                [](const std::string& savedCode, const std::string& token) {
+                    CoreSettingsSetValue(SettingsID::Kaillera_P2PStaticCode, savedCode);
+                    CoreSettingsSetValue(SettingsID::Kaillera_P2PStaticCodeOwnerToken, token);
+                    CoreSettingsSave();
+                });
+            if (hosting)
+                self->_traversal->host(CoreSettingsGetStringValue(SettingsID::Kaillera_P2PStaticCode),
+                    CoreSettingsGetStringValue(SettingsID::Kaillera_P2PStaticCodeOwnerToken), nowMillis());
+            else self->_traversal->join(code, nowMillis());
+            self->_status.text = hosting ? @"Getting a connect code…" : @"Connecting to the host…";
+            [self updateControls];
+        });
+    });
+}
+
+- (void)endDirect
+{
+    if (!_direct || _playing) return;
+    if (_traversal) _traversal->close();
+    _traversal.reset();
+    p2p_disconnect();
+    p2p_core_cleanup();
+    n02::resetStateMachine();
+    n02::activateMode(1);
+    _traversalAddress.clear();
+    _direct = _connected = _hosting = _directPeer = _directReady = false;
+    _directModeKnown = _directGameMatches = false;
+    _status.text = @"Disconnected.";
+    [self updateControls];
+}
+
+- (void)directPeerJoined
+{
+    if (!_direct) return;
+    _directPeer = true;
+    if (_hosting)
+    {
+        char mode[] = "RMGK:MODE:STD";
+        p2p_send_chat(mode);
+    }
+    _status.text = _directGameMatches ? @"Peer connected. Both players must select Ready." :
+        @"The peer must use this RMG-K build with Apple crossplay enabled.";
+    [self updateControls];
+}
+
+- (void)directPeerLeft
+{
+    if (!_direct) return;
+    _directPeer = _directReady = false;
+    _directModeKnown = _directGameMatches = _hosting;
+    if (_playing) [self stopGame];
+    _status.text = @"Peer disconnected.";
+    [self updateControls];
+}
+
+- (void)directPeerVersion:(NSString*)version
+{
+    if (!_direct || !_hosting) return;
+    if (bytes(version) != CoreGetKailleraServerAppName())
+    {
+        _directGameMatches = false;
+        _status.text = @"The peer must use this RMG-K build with Apple crossplay enabled.";
+    }
+    [self updateControls];
+}
+
+- (void)directHostedGame:(NSString*)game
+{
+    if (!_direct || _hosting) return;
+    _directGameMatches = bytes(game) == _gameName;
+    if (!_directGameMatches) _status.text = @"The host selected a different ROM.";
+    [self updateControls];
+}
+
+- (void)directMessage:(NSString*)message
+{
+    if (!_direct || _hosting) return;
+    if ([message isEqualToString:@"RMGK:MODE:STD"])
+    {
+        _directModeKnown = true;
+        _status.text = @"Standard netplay selected. Both players must select Ready.";
+    }
+    else if ([message isEqualToString:@"RMGK:MODE:RB"])
+    {
+        _directModeKnown = false;
+        if (_directReady) { p2p_set_ready(false); _directReady = false; }
+        _status.text = @"Ask the host to select Standard netplay for iOS.";
+    }
+    [self updateControls];
+}
+
 - (void)hostRoom
 {
+    if (_networkMode.selectedSegmentIndex == 1)
+    {
+        if (_direct && _hosting && _traversal && _traversal->isOpen())
+        {
+            UIPasteboard.generalPasteboard.string = display(_traversal->code());
+            _status.text = @"Connect code copied.";
+        }
+        else [self beginDirect:YES];
+        return;
+    }
     if (!_host.enabled || _gameName.empty() || _gameName.size() > 127)
         return;
     _hosting = _pendingRoom = true;
@@ -369,6 +643,7 @@ std::string bytes(NSString* value)
 
 - (void)joinRoom:(UIButton*)sender
 {
+    if (_networkMode.selectedSegmentIndex == 1) { [self beginDirect:NO]; return; }
     UIAlertController* picker = [UIAlertController alertControllerWithTitle:@"Interpreter rooms"
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     const std::string app = CoreGetKailleraServerAppName();
@@ -401,10 +676,22 @@ std::string bytes(NSString* value)
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-- (void)startRoom { kaillera_start_game(); }
+- (void)startRoom
+{
+    if (_direct)
+    {
+        if (!_start.enabled) return;
+        _directReady = !_directReady;
+        p2p_set_ready(_directReady);
+        _status.text = _directReady ? @"Ready. Waiting for the other player." : @"Not ready.";
+        [self updateControls];
+    }
+    else kaillera_start_game();
+}
 
 - (void)leaveRoom
 {
+    if (_direct) { [self endDirect]; return; }
     kaillera_leave_game();
     [self setInRoom:NO];
 }
@@ -413,7 +700,8 @@ std::string bytes(NSString* value)
 
 - (void)startMatch:(NSString*)name player:(int)player players:(int)players
 {
-    if (!_active || _rom.empty() || bytes(name) != _gameName || player < 1 || player > players || players > 4)
+    if (!_active || _rom.empty() || bytes(name) != _gameName || player < 1 || player > players || players > 4 ||
+        (_direct && (!_directPeer || !_directModeKnown || !_directGameMatches)))
     {
         CoreEndKailleraGame();
         _status.text = @"Could not start: the room must use the currently open ROM.";
@@ -463,10 +751,12 @@ std::string bytes(NSString* value)
         n02::resetStateMachine();
     }
     _playing = _stopRequested = false;
+    if (_direct) _directReady = false;
     _stop.hidden = _game.hidden = YES;
     _menu.hidden = NO;
     _status.text = error ?: @"Game ended.";
     [self updateControls];
+    if (!_active && _direct) [self endDirect];
 }
 
 - (void)stopGame
@@ -474,8 +764,8 @@ std::string bytes(NSString* value)
     if (_playing)
     {
         _stopRequested = true;
-        if (_connected)
-            kaillera_request_game_abort();
+        if (_direct) p2p_request_game_abort();
+        else if (_connected) kaillera_request_game_abort();
         if ((CoreIsEmulationRunning() || CoreIsEmulationPaused()) && CoreStopEmulation())
             _stopRequested = false;
     }
@@ -493,6 +783,15 @@ std::string bytes(NSString* value)
     else if (_connected && _active)
     {
         n02::processStateMachineStep();
+        if (_direct && _traversal)
+        {
+            const auto now = nowMillis();
+            _traversal->tick(now, p2p_is_connected());
+            if (!_traversal->error().empty()) _status.text = display(_traversal->error());
+            else if (_hosting && !_directPeer && _traversal->isOpen())
+                _status.text = [@"Share connect code: " stringByAppendingString:display(_traversal->code())];
+            if (_directPeer && now >= _nextP2PPing) { p2p_ping(); _nextP2PPing = now + 1000; }
+        }
     }
 }
 
@@ -501,7 +800,10 @@ std::string bytes(NSString* value)
     _active = active;
     MobileVideoSetActive(active);
     if (!active)
+    {
         [self stopGame];
+        if (_direct && !_playing) [self endDirect];
+    }
 }
 
 @end

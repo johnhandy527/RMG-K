@@ -724,6 +724,8 @@ KailleraP2PDialog::KailleraP2PDialog(bool isHost, const QString& gameName,
                 GameLayer::Rollback : GameLayer::Standard;
         }
     }
+    if (CoreKailleraAppleCrossplayEnabled())
+        m_gameLayer = GameLayer::Standard;
     loadLocalRollbackSettings();
 
     setWindowIcon(QIcon(":Resource/Kaillera.svg"));
@@ -2442,7 +2444,7 @@ void KailleraP2PDialog::applyGameLayerUI()
     }
     if (m_rollbackLayerButton != nullptr)
     {
-        m_rollbackLayerButton->setEnabled(m_isHost && !inGame);
+        m_rollbackLayerButton->setEnabled(m_isHost && !inGame && !CoreKailleraAppleCrossplayEnabled());
     }
     updateRollbackPredictionControls();
     updateRollbackPacingControls();

@@ -12,6 +12,7 @@ on:
       - 'GekkoNet-main/**'
       - 'Package/**'
       - 'Source/**'
+      - 'Tests/**'
       - 'VERSION'
   workflow_dispatch:
 
@@ -76,6 +77,11 @@ jobs:
           version="$(cat VERSION)"
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "RMG_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Check connect-code traversal
+        if: matrix.sdk == 'iphoneos'
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror Tests/PeerTraversal.cpp Source/RMG-iOS/PeerTraversal.cpp -o "$RUNNER_TEMP/peer-traversal-test"
+          "$RUNNER_TEMP/peer-traversal-test"
       - name: Build iOS app with Xcode
         run: |
           xcodebuild -version

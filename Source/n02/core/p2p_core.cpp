@@ -5,6 +5,7 @@
 #include "../common/k_framecache.h"
 #include "../errr.h"
 
+#include <atomic>
 #include <cstring>
 #include <cstdio>
 #include <mutex>
@@ -64,6 +65,9 @@ struct P2PCORESTAT {
 
 bool p2p_core_initialized = false;
 static std::recursive_mutex p2p_transport_mutex;
+static std::atomic<bool> p2p_game_abort_requested{false};
+
+void p2p_request_game_abort() { p2p_game_abort_requested.store(true); }
 
 
 void p2p_send_ssrv_packet(char * cmd, int len, char * host, int port){
@@ -316,6 +320,7 @@ bool p2p_core_initialize(bool host, int port, char * appname, char * gamename, c
 	n02_TRACE();//TRACE_INIT();
 
 	p2p_InitializeTime();
+	p2p_game_abort_requested.store(false);
 
 	if (p2p_core_initialized) p2p_core_cleanup();
 
@@ -467,6 +472,7 @@ void p2p_drop_game(){
 
 void p2p_set_ready(bool bx){
 	std::lock_guard<std::recursive_mutex> lock(p2p_transport_mutex);
+	if (bx) p2p_game_abort_requested.store(false);
 
 	if (P2PCORE.USERREADY != bx) {
 		P2PCORE.USERREADY = bx;
@@ -639,6 +645,7 @@ bool p2p_WaitForPeerToLoadOrDie(){
 	//kprintf(__FILE__ ":%i", __LINE__);
 	
 	while (!P2PCORE.PEERLOADED && P2PCORE.status == 1){
+		if (p2p_game_abort_requested.load()) return false;
 		if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())){
 			p2p_instruction ki;
 			//kprintf(__FILE__ ":%i", __LINE__);
@@ -679,6 +686,7 @@ bool p2p_CalculatePingOrDie(){
 		p2p_PING_TIME = p2p_GetTime();
 	}
 	while (P2PCORE.pingc < p2p_PING_TIMES){
+		if (p2p_game_abort_requested.load()) return false;
 		if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())) {
 			p2p_instruction ki;
 			//kprintf(__FILE__ ":%i", __LINE__);
@@ -741,6 +749,7 @@ bool p2p_SynChronizeClocksOrDie(){
 		int readjustments = 0;
 		
 		while (readjustments < 4){
+		if (p2p_game_abort_requested.load()) return false;
 			if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())) {
 				p2p_instruction ki;
 				if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
@@ -799,6 +808,7 @@ bool p2p_SynChronizeClocksOrDie(){
 		int readjustments = 0;
 		
 		while (readjustments < 4){
+		if (p2p_game_abort_requested.load()) return false;
 			if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())) {
 				p2p_instruction ki;
 				if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
@@ -1138,6 +1148,7 @@ int p2p_modify_play_values(void *values, int size){
 			int TO = 0;
 			//TRACE
 			while (P2PCORE.PEERDATA.pos < P2PCORE.DATALEN && P2PCORE.status > 1){
+				if (p2p_game_abort_requested.load()) return -1;
 				if (P2PCORE.connection->has_data() || (k_socket::check_sockets(0,10) && P2PCORE.connection->has_data())){
 					if (ProcessGameStuff())
 						return -1;
@@ -1213,6 +1224,7 @@ int p2p_modify_play_values(void *values, int size){
 		}
 		//TRACE
 		
+		if (p2p_game_abort_requested.load()) return -1;
 		//kprintf(__FILE__ ":%i, %i", __LINE__, p2p_GetTime());
 		p2p_core_debug("gamesync in less than %i second(s)", (P2P_GAMESYNC_WAIT/1000)+1);
 		
@@ -1228,6 +1240,7 @@ int p2p_modify_play_values(void *values, int size){
 			P2PCORE.connection->send_instruction(&ki);
 		} else {
 			while (start_time == 0){
+				if (p2p_game_abort_requested.load()) return -1;
 				if (P2PCORE.connection->has_data() || (k_socket::check_sockets(1,0) && P2PCORE.connection->has_data())){
 					p2p_instruction ki;
 					if (P2PCORE.connection->receive_instruction(&ki, false, &saddr)) {
