@@ -11,7 +11,7 @@ set(CMAKE_SHARED_LIBRARY_PREFIX "")
 find_package(Qt6 COMPONENTS Gui Widgets Core Svg REQUIRED)
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(LIBUSB1 REQUIRED libusb-1.0)
+pkg_check_modules(LIBUSB1 REQUIRED IMPORTED_TARGET libusb-1.0)
 
 set(RMG_INPUT_GCA_SOURCES
     Adapter.hpp
@@ -35,7 +35,7 @@ target_include_directories(RMG-Input-GCA PRIVATE
 
 target_link_libraries(RMG-Input-GCA 
     RMG-Core 
-    ${LIBUSB1_LIBRARIES} 
+    PkgConfig::LIBUSB1
     Qt6::Gui Qt6::Widgets Qt6::Svg 
-    atomic # needed by GCC due to std::atomic usage
+    $<$<NOT:$<PLATFORM_ID:Darwin>>:atomic>
 )

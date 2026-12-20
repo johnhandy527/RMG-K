@@ -1001,15 +1001,14 @@ static void apply_game_coresettings_overlay(void)
 // Force deterministic settings for Kaillera netplay to prevent desync
 // These settings MUST be identical across all clients
 // Called AFTER overlays so user/game settings don't override these
-static void apply_kaillera_deterministic_settings(void)
+static void apply_kaillera_deterministic_settings(bool cachedInterpreter)
 {
     // Disable RandomizeInterrupt - critical for deterministic emulation
     // When enabled, interrupt timing varies randomly which causes desync
     CoreSettingsSetValue(SettingsID::Core_RandomizeInterrupt, false);
 
-    // Use dynamic recompiler for best performance
-    // Value 0 = Pure Interpreter, 1 = Cached Interpreter, 2 = Dynamic Recompiler
-    CoreSettingsSetValue(SettingsID::Core_CPU_Emulator, 2);
+    // Kaillera server rooms must agree on the CPU backend.
+    CoreSettingsSetValue(SettingsID::Core_CPU_Emulator, cachedInterpreter ? 1 : 2);
 
     // Set consistent CountPerOp values for deterministic timing
     CoreSettingsSetValue(SettingsID::Core_CountPerOp, 0);
@@ -1103,8 +1102,11 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
 #ifdef NETPLAY
     const bool syncedNetplay = netplay &&
         (address == "KAILLERA" || address.rfind("GEKKO|", 0) == 0 || address.rfind("LOBBY|", 0) == 0);
+    const bool kailleraAppleCrossplay = netplay && address == "KAILLERA" &&
+        n02::getActiveMode() == 1 && CoreKailleraAppleCrossplayEnabled();
 #else
     const bool syncedNetplay = false;
+    const bool kailleraAppleCrossplay = false;
 #endif
 
     if (!CoreOpenRom(n64rom))
@@ -1122,7 +1124,7 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
     // Synced play (netplay, replays, live replays) needs every machine on the
     // same emulated timing whatever graphics plugin it draws with. Done after
     // the ROM's own plugin choices, so it follows the plugin actually loaded.
-    if (!CorePluginsApplyNetplayMode(syncedNetplay))
+    if (!CorePluginsApplyNetplayMode(syncedNetplay, kailleraAppleCrossplay))
     {
         CoreApplyPluginSettings();
         CoreCloseRom();
@@ -1204,7 +1206,7 @@ CORE_EXPORT bool CoreStartEmulation(std::filesystem::path n64rom, std::filesyste
         (netplay && (address == "KAILLERA" || address.rfind("GEKKO|", 0) == 0 || address.rfind("LOBBY|", 0) == 0));
     if (syncedSession)
     {
-        apply_kaillera_deterministic_settings();
+        apply_kaillera_deterministic_settings(kailleraAppleCrossplay);
     }
     // Game options come only with a lobby match's manifest, or with the replay
     // of one: never offline, on a Kaillera server or in a direct session.

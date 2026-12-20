@@ -1,0 +1,136 @@
+name: Apple builds
+
+on:
+  push:
+    branches:
+      - 'coderabbit/ios-macos-crossplay-support/88d3b682'
+  pull_request:
+    paths:
+      - '.github/workflows/apple.yml'
+      - 'CMakeLists.txt'
+      - 'Data/**'
+      - 'GekkoNet-main/**'
+      - 'Package/**'
+      - 'Source/**'
+      - 'VERSION'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-package:
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Read app version
+        run: |
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "RMG_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Select Xcode and install dependencies
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          brew install cmake ninja pkgconf qtbase qtsvg qttools qtwebsockets sdl3 \
+            libusb hidapi libsamplerate speexdsp minizip freetype fontconfig vulkan-headers
+      - name: Build and stage the app
+        run: |
+          cmake -S . -B Build/macOS -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix)" -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.10 \
+            -DNETPLAY=ON -DUPDATER=OFF
+          cmake --build Build/macOS --parallel 3
+          cmake --install Build/macOS --prefix "$RUNNER_TEMP/rmgk-stage"
+      - name: Deploy and probe the package
+        env:
+          MACDEPLOYQT: /opt/homebrew/opt/qtbase/bin/macdeployqt
+        run: |
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$RUNNER_TEMP/rmgk-stage/RMG-K.app/Contents/Info.plist")" = "${RMG_VERSION#v}"
+          Package/macOS/Package.sh "$RUNNER_TEMP/rmgk-stage" "$RUNNER_TEMP/RMG-K-macOS-arm64-$RMG_VERSION.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: RMG-K-macOS-arm64-${{ env.RMG_VERSION }}
+          path: ${{ runner.temp }}/RMG-K-macOS-arm64-${{ env.RMG_VERSION }}.zip
+          if-no-files-found: error
+
+  ios-xcode:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [iphonesimulator, iphoneos]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.app/Contents/Developer
+      IOS_SDK: ${{ matrix.sdk }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Read app version
+        run: |
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "RMG_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build iOS app with Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk "$IOS_SDK" --show-sdk-version
+          cmake -S . -B "Build/$IOS_SDK" -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$IOS_SDK" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.10
+          cmake --build "Build/$IOS_SDK" --config Release --target RMG-K-iOS --parallel 3 -- \
+            CODE_SIGNING_ALLOWED=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/ios-products"
+          app="$RUNNER_TEMP/ios-products/RMG-K-iOS.app"
+          plutil -lint "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "${RMG_VERSION#v}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = "${RMG_VERSION#v}"
+          test -f "$app/Data/mupen64plus.ini"
+          test -f "$app/Data/GLideN64.custom.ini"
+          test -f "$app/Data/gamecontrollerdb.txt"
+          for framework in SDL3 libmupen64plus mupen64plus-rsp-hle mupen64plus-rsp-cxd4 mupen64plus-video-GLideN64 RMG-Audio RMG-Input; do
+            test -f "$app/Frameworks/$framework.framework/$framework"
+          done
+      - name: Launch and load the embedded core on the simulator
+        if: matrix.sdk == 'iphonesimulator'
+        run: |
+          device="$(xcrun simctl create 'RMG-K CI' 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' 'com.apple.CoreSimulator.SimRuntime.iOS-26-4')"
+          trap 'xcrun simctl delete "$device"' EXIT
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/ios-products/RMG-K-iOS.app"
+          xcrun simctl launch "$device" com.rmgk.emulator.ios --probe-bundle
+          data="$(xcrun simctl get_app_container "$device" com.rmgk.emulator.ios data)"
+          for attempt in {1..20}; do
+            if [[ -f "$data/Documents/bundle-probe.txt" ]]; then
+              break
+            fi
+            sleep 1
+          done
+          cat "$data/Documents/bundle-probe.txt"
+          grep -qx PASS "$data/Documents/bundle-probe.txt"
+      - name: Archive the simulator app
+        if: matrix.sdk == 'iphonesimulator'
+        run: |
+          ditto -c -k --keepParent "$RUNNER_TEMP/ios-products/RMG-K-iOS.app" "$RUNNER_TEMP/RMG-K-iphonesimulator-$RMG_VERSION.zip"
+      - uses: actions/upload-artifact@v6
+        if: matrix.sdk == 'iphonesimulator'
+        with:
+          name: RMG-K-iphonesimulator-${{ env.RMG_VERSION }}
+          path: ${{ runner.temp }}/RMG-K-iphonesimulator-${{ env.RMG_VERSION }}.zip
+          if-no-files-found: error
+      - name: Create the unsigned device IPA
+        if: matrix.sdk == 'iphoneos'
+        run: |
+          Package/iOS/CreateIPA.sh "$RUNNER_TEMP/ios-products/RMG-K-iOS.app" "$RUNNER_TEMP/RMG-K-iOS-$RMG_VERSION-unsigned.ipa"
+      - uses: actions/upload-artifact@v6
+        if: matrix.sdk == 'iphoneos'
+        with:
+          name: RMG-K-iOS-${{ env.RMG_VERSION }}-unsigned
+          path: ${{ runner.temp }}/RMG-K-iOS-${{ env.RMG_VERSION }}-unsigned.ipa
+          if-no-files-found: error

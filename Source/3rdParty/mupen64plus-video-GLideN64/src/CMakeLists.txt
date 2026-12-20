@@ -17,21 +17,21 @@ option(USE_IPO "Enables IPO/LTO when supported" ON)
 # run script to generate Revision.h
 set(PATH_REVISION "${CMAKE_CURRENT_BINARY_DIR}/inc/Revision.h")
 find_package(Git)
-if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/../.git")
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../.git")
 	add_custom_command(
 		OUTPUT ${PATH_REVISION}
 		COMMAND
-		env OUTPUT=${PATH_REVISION} ${CMAKE_SOURCE_DIR}/getRevision.sh
+		env OUTPUT=${PATH_REVISION} ${CMAKE_CURRENT_SOURCE_DIR}/getRevision.sh
 		COMMENT "Generate Git version"
 	)
-else(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/../.git")
+else(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../.git")
 	add_custom_command(
 		OUTPUT ${PATH_REVISION}
 		COMMAND
-		env OUTPUT=${PATH_REVISION} ${CMAKE_SOURCE_DIR}/getRevision.sh --nogit
+		env OUTPUT=${PATH_REVISION} ${CMAKE_CURRENT_SOURCE_DIR}/getRevision.sh --nogit
 		COMMENT "Generate version"
 	)
-endif(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/../.git")
+endif(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../.git")
 set_property(SOURCE ${PATH_REVISION} PROPERTY SKIP_AUTOGEN ON)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/inc")
 
@@ -306,7 +306,9 @@ endif(NOHQ)
 
 if(UNIX)
   list(APPEND GLideN64_SOURCES ${GLideN64_SOURCES_UNIX})
-  if(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
+  if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    add_definitions(-DOS_IOS)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 	add_definitions(
 	  -DOS_MAC_OS_X
 	)
@@ -317,7 +319,7 @@ if(UNIX)
 	add_definitions(
 	  -DOS_LINUX
 	)
-  endif(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
+  endif()
 endif(UNIX)
 
 if(MINGW)
@@ -520,12 +522,14 @@ if(GL_PROFILE)
     )
 endif(GL_PROFILE)
 
-if(EGL)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  find_library(OPENGL_LIBRARIES OpenGLES REQUIRED)
+elseif(EGL)
   add_definitions(
     -DEGL
   )
   set(OPENGL_LIBRARIES ${EGL_LIB})
-else(EGL)
+else()
   find_package(OpenGL REQUIRED)
   include_directories(${OpenGL_INCLUDE_DIRS})
   link_directories(${OpenGL_LIBRARY_DIRS})
@@ -533,7 +537,7 @@ else(EGL)
   if(NOT OPENGL_FOUND)
   	message(ERROR " OPENGL not found!")
   endif(NOT OPENGL_FOUND)
-endif(EGL)
+endif()
 
 if("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU" OR "${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
   #check for compiler version

@@ -3701,7 +3701,8 @@ void KailleraNetplayDialog::onConnectServer()
                          QString::fromUtf8(usernameBytes).toStdString());
 
     // Initialize kaillera core for server mode
-    if (kaillera_core_initialize(0, APP, usernameBytes.data(), 1))
+    std::string serverApp = CoreKailleraAppleCrossplayEnabled() ? CoreGetKailleraServerAppName() : APP;
+    if (kaillera_core_initialize(0, serverApp.data(), usernameBytes.data(), 1))
     {
         const bool stateTimerWasRunning =
             (m_stateMachineTimer != nullptr && m_stateMachineTimer->isActive());

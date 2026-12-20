@@ -1,0 +1,64 @@
+<!-- coderabbit-ai-generated:v1 -->
+
+# Apple builds and Kaillera crossplay
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5138d0abaf658e20a78064af23ba39028d79a870297b1934d6ab1480c78121f4 -->
+
+The [Apple builds workflow](../.github/workflows/apple.yml) uses GitHub's Apple Silicon macOS 26 runner and Xcode 26.4. Artifact names include the version from `VERSION`:
+
+| Artifact | Contents |
+| --- | --- |
+| `RMG-K-macOS-arm64-<version>` | Ad hoc signed macOS app bundle with the core, plugins, Qt libraries, and data. The packaging probe launches the app from a separate directory. |
+| `RMG-K-iphonesimulator-<version>` | ARM64 simulator app. CI boots an iPhone 17 simulator and checks that the embedded core, plugins, and Kaillera client initialize. |
+| `RMG-K-iOS-<version>-unsigned` | Unsigned ARM64 IPA for iPhones and iPads running iOS 17 or later. To install it on a device, build the app with your Xcode team and provisioning profile and package the signed app. |
+
+Apple bundle metadata uses `VERSION`. Untagged builds still use their development revision as the in-app and Kaillera identity; tagged builds use the tag.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+The iOS app imports an N64 cartridge ROM through Files and uses a paired physical controller. Pair your controller before launching a game. The left stick controls the N64 stick, the right stick controls the C buttons, and either trigger acts as Z. The initial iOS build supports offline play and Kaillera server rooms. Direct connect codes, the GekkoNet lobby, desktop USB adapters, and on-screen game controls are outside this mobile build.
+
+## Build on Apple Silicon
+
+Select Xcode 26.4 or a compatible version. For macOS:
+
+```sh
+brew install cmake ninja pkgconf qtbase qtsvg qttools qtwebsockets sdl3 \
+  libusb hidapi libsamplerate speexdsp minizip freetype fontconfig vulkan-headers
+cmake -S . -B Build/macOS -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$(brew --prefix)" -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DNETPLAY=ON
+cmake --build Build/macOS --parallel 3
+cmake --install Build/macOS --prefix Build/macOS/stage
+MACDEPLOYQT="$(brew --prefix qtbase)/bin/macdeployqt" \
+  Package/macOS/Package.sh Build/macOS/stage Build/RMG-K-macOS-arm64.zip
+```
+
+For the iOS simulator:
+
+```sh
+cmake -S . -B Build/iphonesimulator -G Xcode \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0
+cmake --build Build/iphonesimulator --config Release --target RMG-K-iOS -- \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+For a physical device, generate a separate build directory with `-DCMAKE_OSX_SYSROOT=iphoneos`. Build and run the `RMG-K-iOS` scheme on the connected device with your signing team selected. Set a unique bundle ID if your team cannot register `com.rmgk.emulator.ios`. Package the signed device app with:
+
+```sh
+Package/iOS/CreateIPA.sh /path/to/RMG-K-iOS.app Build/RMG-K-iOS.ipa
+```
+
+The script preserves the existing signature. Use Xcode Organizer to export an archive for TestFlight or App Store distribution. The macOS ZIP is a packaging probe; public distribution needs Developer ID signing and notarization.
+
+## Play across Apple, Windows, and Linux
+
+1. Build each peer from the same revision. On Windows and Linux, launch RMG-K with `--kaillera-apple-crossplay`. Apple builds select the compatible mode automatically for Kaillera server rooms.
+2. Open the same ROM revision on every peer and connect to the same Kaillera server. Enter the server address, port, and nickname in the iOS app.
+3. Host a room on one peer. On the other peer, join the room labeled with the matching RMG-K version and `[Interpreter]`. Start the match.
+4. Check that each peer can control its own player, play through an active match, return to the room, and start again. Repeat with each platform hosting: iOS ↔ Windows, iOS ↔ Linux, macOS ↔ Windows, and macOS ↔ Linux.
+
+These rooms use the cached interpreter, GLideN64, and the HLE RSP on all peers. The stock desktop launch still uses the dynamic recompiler in regular Kaillera rooms. Interpreter rooms are labeled separately because mixing CPU backends can desync a match. The packaging and startup probes do not verify input exchange, performance, or synchronization in a live match.

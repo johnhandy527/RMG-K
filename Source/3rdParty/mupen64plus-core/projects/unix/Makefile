@@ -248,7 +248,9 @@ ifeq ($(OS), OSX)
   ifeq ($(CPU), ARM)
     # assembly compilation not yet supported on macOS with Apple Silicon
     NO_ASM = 1
-    CFLAGS += -pipe -arch arm64 -mmacosx-version-min=10.16 -isysroot $(OSX_SDK_PATH)
+    ifneq ($(IOS),1)
+      CFLAGS += -pipe -arch arm64 -mmacosx-version-min=10.16 -isysroot $(OSX_SDK_PATH)
+    endif
   endif
 endif
 ifeq ($(OS), MINGW)

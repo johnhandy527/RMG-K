@@ -52,6 +52,8 @@ void kaillera_leave_game ();
 void kaillera_start_game();
 void kaillera_game_drop();
 void kaillera_end_game();
+// Thread-safe: wake up a game that is waiting for the server during shutdown.
+void kaillera_request_game_abort();
 int kaillera_modify_play_values (void * values, int size);
 void kaillera_print_core_status();
 bool kaillera_is_game_running();

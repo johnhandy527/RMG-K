@@ -15,10 +15,28 @@ option(USE_ANGRYLION    "Enables building angrylion-rdp-plus which uses a non-GP
 option(INSTALL_CHEATS   "Installs bundled cheat files" ON)
 set(KAILLERA_APP_VERSION_OVERRIDE "" CACHE STRING "Override Kaillera app version string advertised by RMG-K (dev/testing)")
 
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(CMAKE_XCODE_GENERATE_TOP_LEVEL_PROJECT_ONLY ON)
+    if (NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "17.0" CACHE STRING "Minimum iOS version")
+    endif()
+endif()
+
 project(RMG)
 
-if (SCRIPTING)
-    add_definitions(-DSCRIPTING_ENABLED)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
+
+if (APPLE)
+    file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" RMG_BUNDLE_VERSION LIMIT_COUNT 1)
+    string(REGEX REPLACE "^v" "" RMG_BUNDLE_VERSION "${RMG_BUNDLE_VERSION}")
+endif()
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # Apple Silicon builds use the interpreter and GLideN64.
+    set(NO_ASM ON)
+    set(PORTABLE_INSTALL OFF)
+    set(CMAKE_INSTALL_RPATH "@loader_path;@executable_path/../Frameworks")
+    set(CMAKE_INSTALL_NAME_DIR "@rpath")
 endif()
 
 find_package(Git)
@@ -81,6 +99,20 @@ if (KAILLERA_APP_VERSION_OVERRIDE)
     set(GIT_VERSION "${KAILLERA_APP_VERSION_OVERRIDE}")
 endif()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    if (NOT CMAKE_GENERATOR STREQUAL "Xcode" OR NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        message(FATAL_ERROR "RMG-K iOS requires the Xcode generator with CMAKE_OSX_ARCHITECTURES=arm64")
+    endif()
+    set(NETPLAY ON)
+    set(PORTABLE_INSTALL OFF)
+    add_subdirectory(Source/RMG-iOS)
+    return()
+endif()
+
+if (SCRIPTING)
+    add_definitions(-DSCRIPTING_ENABLED)
+endif()
+
 if (USE_CCACHE)
     find_program(CCACHE_FOUND ccache)
     if (CCACHE_FOUND)
@@ -115,7 +147,13 @@ if (FORCE_XCB AND WIN32)
     set(FORCE_XCB OFF)
 endif()
 
-if (PORTABLE_INSTALL)
+if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(SYSTEM_LIB_INSTALL_PATH "RMG-K.app/Contents/Frameworks")
+    set(CORE_INSTALL_PATH "RMG-K.app/Contents/PlugIns/Core")
+    set(PLUGIN_INSTALL_PATH "RMG-K.app/Contents/PlugIns/Plugin")
+    set(DATA_INSTALL_PATH "RMG-K.app/Contents/Resources/Data")
+    set(INSTALL_DESKTOP_FILE OFF)
+elseif (PORTABLE_INSTALL)
     set(CMAKE_INSTALL_PREFIX "")
     set(INSTALL_PATH "Bin/${CMAKE_BUILD_TYPE}")
     set(RMG_INSTALL_PATH "${INSTALL_PATH}")
@@ -158,9 +196,11 @@ add_subdirectory(Source/RMG-Input-GCA)
 install(TARGETS RMG-Core
     DESTINATION ${SYSTEM_LIB_INSTALL_PATH}
 )
-install(TARGETS RMG
-    DESTINATION ${RMG_INSTALL_PATH}
-)
+if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    install(TARGETS RMG BUNDLE DESTINATION .)
+else()
+    install(TARGETS RMG DESTINATION ${RMG_INSTALL_PATH})
+endif()
 install(TARGETS RMG-Audio
     DESTINATION ${PLUGIN_INSTALL_PATH}/Audio
 )
@@ -223,10 +263,12 @@ install(FILES ${MUPEN64PLUS_PLUGIN_RSP_HLE}
     DESTINATION ${PLUGIN_INSTALL_PATH}/RSP
     PERMISSIONS ${LIB_PERMISSIONS}
 )
-install(FILES ${MUPEN64PLUS_PLUGIN_RSP_PARALLEL}
-    DESTINATION ${PLUGIN_INSTALL_PATH}/RSP
-    PERMISSIONS ${LIB_PERMISSIONS}
-)
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    install(FILES ${MUPEN64PLUS_PLUGIN_RSP_PARALLEL}
+        DESTINATION ${PLUGIN_INSTALL_PATH}/RSP
+        PERMISSIONS ${LIB_PERMISSIONS}
+    )
+endif()
 install(FILES ${MUPEN64PLUS_PLUGIN_INPUT_RAPHNET}
     DESTINATION ${PLUGIN_INSTALL_PATH}/Input
     PERMISSIONS ${LIB_PERMISSIONS}
@@ -244,10 +286,12 @@ install(FILES ${MUPEN64PLUS_PLUGIN_GFX_GLIDEN64}
 install(FILES ${MUPEN64PLUS_PLUGIN_GFX_GLIDEN64_DATA}
     DESTINATION ${DATA_INSTALL_PATH}
 )
-install(FILES ${MUPEN64PLUS_PLUGIN_GFX_PARALLEL}
-    DESTINATION ${PLUGIN_INSTALL_PATH}/GFX
-    PERMISSIONS ${LIB_PERMISSIONS}
-)
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    install(FILES ${MUPEN64PLUS_PLUGIN_GFX_PARALLEL}
+        DESTINATION ${PLUGIN_INSTALL_PATH}/GFX
+        PERMISSIONS ${LIB_PERMISSIONS}
+    )
+endif()
 
 if (INSTALL_DESKTOP_FILE)
     install(FILES Package/com.github.Rosalie241.RMG.desktop

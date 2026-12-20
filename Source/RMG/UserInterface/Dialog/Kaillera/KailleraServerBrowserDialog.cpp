@@ -1918,7 +1918,14 @@ bool KailleraServerBrowserDialog::tryJoinGameFromTable(QTableWidget* table, int 
     if (emuItem)
     {
         const QString remoteEmu = emuItem->text();
-        const QString localEmu = QString::fromUtf8(APP);
+        const bool crossplay = CoreKailleraAppleCrossplayEnabled();
+        const QString localEmu = crossplay ? QString::fromStdString(CoreGetKailleraServerAppName()) : QString::fromUtf8(APP);
+        if (remoteEmu != localEmu && (crossplay || remoteEmu.endsWith(" [Interpreter]")))
+        {
+            QMessageBox::warning(this, "Interpreter Room",
+                "Use the same RMG-K version and launch all desktop clients with --kaillera-apple-crossplay.");
+            return false;
+        }
         if (remoteEmu != localEmu)
         {
             int ret = QMessageBox::warning(this, "Version Mismatch",

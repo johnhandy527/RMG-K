@@ -39,6 +39,9 @@ static char l_CoreContextString[20];
 
 static std::filesystem::path find_core_lib(void)
 {
+#ifdef RMGK_IOS
+    return CoreGetCoreDirectory() / "libmupen64plus.framework";
+#else
     for (const auto& entry : std::filesystem::recursive_directory_iterator(CoreGetCoreDirectory()))
     {
         std::filesystem::path path = entry.path();
@@ -50,6 +53,7 @@ static std::filesystem::path find_core_lib(void)
     }
 
     return std::filesystem::path();
+#endif
 }
 
 static bool config_override_user_dirs(void)

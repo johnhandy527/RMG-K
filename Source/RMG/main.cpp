@@ -43,6 +43,10 @@
 #include <RMG-Core/Core.hpp>
 #include <RMG-Core/Error.hpp>
 #include <RMG-Core/Settings.hpp>
+#include <RMG-Core/Plugins.hpp>
+#ifdef NETPLAY
+#include <RMG-Core/Kaillera.hpp>
+#endif
 #include <RMG-Core/Version.hpp>
 
 #ifdef SCRIPTING_ENABLED
@@ -203,7 +207,7 @@ static LONG WINAPI exception_handler(_EXCEPTION_POINTERS* ExceptionInfo)
     // now we can crash safely
     return EXCEPTION_CONTINUE_SEARCH;
 }
-#else
+#elif defined(__linux__)
 static void signal_handler(int sig)
 {
     QGuiApplication::quit();
@@ -228,7 +232,7 @@ int main(int argc, char **argv)
     // Set AppUserModelID for Windows taskbar grouping
     // This ensures Kaillera dialog windows are grouped with the main RMG-K window
     SetCurrentProcessExplicitAppUserModelID(L"RMG-K.RMG-K");
-#else
+#elif defined(__linux__)
     // on Linux we need to install signal handlers,
     // so we can exit cleanly when the user presses
     // i.e control+c
@@ -313,6 +317,14 @@ int main(int argc, char **argv)
     // default options
     parser.addHelpOption();
     parser.addVersionOption();
+#ifdef NETPLAY
+    QCommandLineOption crossplayOption("kaillera-apple-crossplay",
+        "Use the cached interpreter and join Interpreter rooms on Kaillera servers");
+    parser.addOption(crossplayOption);
+#endif
+    QCommandLineOption bundleProbeOption("probe-bundle", "Check bundled core, plugins, and Kaillera initialization");
+    bundleProbeOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOption(bundleProbeOption);
     // custom options
 #ifndef PORTABLE_INSTALL
     QCommandLineOption libPathOption("lib-path", "Changes the path where the libraries are stored", "path");
@@ -391,6 +403,12 @@ int main(int argc, char **argv)
 
     // parse arguments
     parser.process(app);
+#ifdef NETPLAY
+    if (parser.isSet(crossplayOption))
+    {
+        CoreEnableKailleraAppleCrossplay();
+    }
+#endif
 
 #ifndef PORTABLE_INSTALL
     // set path overrides before initializing
@@ -455,6 +473,27 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (parser.isSet(bundleProbeOption))
+    {
+        bool passed = CoreApplyPluginSettings() && CoreArePluginsReady();
+#ifdef NETPLAY
+        if (passed)
+        {
+            passed = CoreInitKaillera();
+            if (passed)
+            {
+                CoreShutdownKaillera();
+            }
+        }
+#endif
+        if (!passed)
+        {
+            std::cerr << "Bundle probe failed: " << CoreGetError() << std::endl;
+        }
+        CoreShutdown();
+        return passed ? 0 : 1;
+    }
+
     QTranslator qtTranslator;
     QTranslator applicationTranslator;
     Translation::Install(app, qtTranslator, applicationTranslator);
@@ -472,7 +511,7 @@ int main(int argc, char **argv)
 
         CoreAddCallbackMessage(CoreDebugMessageType::Info,
                 "Initializing on " + QGuiApplication::platformName().toStdString());
-#ifndef _WIN32
+#ifdef __linux__
         if (!gpuSelectMessage.empty())
         {
             CoreAddCallbackMessage(CoreDebugMessageType::Info, gpuSelectMessage);

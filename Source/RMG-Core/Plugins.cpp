@@ -187,8 +187,10 @@ static std::string get_plugin_path(CorePluginType type, std::string settingsValu
     }
 
     path = pluginPath;
+#ifndef RMGK_IOS
     path += CORE_DIR_SEPERATOR_STR;
     path += typeName;
+#endif
     path += CORE_DIR_SEPERATOR_STR;
     path += settingsValue;
 
@@ -244,7 +246,7 @@ static bool apply_plugin_settings(const std::array<std::string, 4>& pluginSettin
             }
 
             // ensure library file exists
-            if (!std::filesystem::is_regular_file(settingValue))
+            if (!std::filesystem::is_regular_file(CoreGetLibraryBinaryPath(settingValue)))
             {
                 // force a re-load next time,
                 // because we've unhooked
@@ -427,8 +429,8 @@ CORE_EXPORT std::vector<CorePlugin> CoreGetAllPlugins(void)
     {
         std::string path = entry.path().string();
         std::string file = entry.path().filename().string();
-        if (!entry.is_directory() &&
-            path.ends_with(CORE_LIBRARY_EXT_STR))
+        if (path.ends_with(CORE_LIBRARY_EXT_STR) &&
+            std::filesystem::is_regular_file(CoreGetLibraryBinaryPath(path)))
         {
             handle = CoreOpenLibrary(path.c_str());
             if (handle == nullptr || !plugin.Hook(handle))
@@ -1015,8 +1017,17 @@ CORE_EXPORT float CorePluginsGetGfxPictureAspect(void)
     return -1.0f;
 }
 
-CORE_EXPORT bool CorePluginsApplyNetplayMode(bool synced)
+CORE_EXPORT bool CorePluginsApplyNetplayMode(bool synced, bool appleCrossplay)
 {
+    if (appleCrossplay)
+    {
+        // Match the iOS renderer and RSP even when the ROM had a plugin override.
+        std::array<std::string, 4> settings{};
+        settings[static_cast<int>(CorePluginType::Gfx) - 1] = "mupen64plus-video-GLideN64" CORE_LIBRARY_EXT_STR;
+        if (!apply_plugin_settings(settings))
+            return false;
+    }
+
     auto& gfxPlugin = get_plugin(CorePluginType::Gfx);
 
     if (synced)
@@ -1028,11 +1039,7 @@ CORE_EXPORT bool CorePluginsApplyNetplayMode(bool synced)
         const std::string gfxFile = std::filesystem::path(
             l_PluginFiles[static_cast<int>(CorePluginType::Gfx) - 1]).filename().string();
         const bool hle = gfxFile.find("GLideN64") != std::string::npos;
-#ifdef _WIN32
-        const std::string extension = ".dll";
-#else
-        const std::string extension = ".so";
-#endif
+        const std::string extension = CORE_LIBRARY_EXT_STR;
         if (!hle)
         {
             // cxd4 has to run the microcode itself here, with nothing that

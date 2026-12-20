@@ -79,9 +79,19 @@ RMG-Input uses independent per-axis scaling similar to the Ownasaurus [USBtoN64v
 <img width="919" height="793" alt="image" src="https://github.com/user-attachments/assets/6192636d-4bcb-4104-b08a-696dcb416e7d" />
 
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:49482fcb1e6642f5114ba89d6f4a23827468d94a450553547097c6f30e62ec52 -->
+
 ## Building
 
+#### Apple (experimental)
+
+See [Apple builds and Kaillera crossplay](docs/apple-builds.md) for the macOS 26 packaging probe, Xcode setup, iOS builds, and instructions for joining Kaillera rooms with Windows and Linux.
+
 #### Linux
+
+<!-- /coderabbit-ai-generated:v1 -->
 * Portable Debian/Ubuntu
 
   ```bash

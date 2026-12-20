@@ -24,6 +24,9 @@
 #ifdef _WIN32
 #include <Windows.h>
 #include <shlobj.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <vector>
 #endif // _WIN32
 
 //
@@ -39,7 +42,7 @@ static std::filesystem::path l_SharedDataPathOverride;
 // Local Functions
 //
 
-#ifdef PORTABLE_INSTALL
+#if defined(PORTABLE_INSTALL) || defined(__APPLE__)
 static std::filesystem::path get_exe_directory(void)
 {
     static std::filesystem::path directory;
@@ -61,6 +64,15 @@ static std::filesystem::path get_exe_directory(void)
         throw std::runtime_error("get_exe_directory: GetModuleFileNameW() failed");
     }
     directory = std::filesystem::path(buffer).parent_path();
+#elif defined(__APPLE__)
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::vector<char> buffer(size);
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0)
+    {
+        throw std::runtime_error("get_exe_directory: _NSGetExecutablePath failed");
+    }
+    directory = std::filesystem::canonical(buffer.data()).parent_path();
 #else // _WIN32
     directory =  std::filesystem::canonical("/proc/self/exe", errorCode).parent_path();
     if (errorCode)
@@ -99,6 +111,16 @@ static std::filesystem::path get_appdata_directory(std::filesystem::path directo
     fullDirectory += directory;
 
     return fullDirectory;
+}
+#elif defined(__APPLE__)
+static std::filesystem::path get_apple_user_directory(const char* subdirectory)
+{
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0')
+    {
+        throw std::runtime_error("HOME is required to locate the RMG-K user directory");
+    }
+    return std::filesystem::path(home) / "Library" / subdirectory / "RMG-K";
 }
 #else // _WIN32
 static std::filesystem::path get_var_directory(std::string var, std::string append, std::string fallbackVar, std::string fallbackAppend)
@@ -214,8 +236,15 @@ CORE_EXPORT std::filesystem::path CoreGetLibraryDirectory(void)
     }
     else
     {
-        directory = CORE_INSTALL_LIBDIR;
-        directory += "/RMG";
+#ifdef __APPLE__
+#ifdef RMGK_IOS
+        directory = get_exe_directory() / "Frameworks";
+#else
+        directory = get_exe_directory().parent_path() / "PlugIns";
+#endif
+#else
+        directory = std::filesystem::path(CORE_INSTALL_LIBDIR) / "RMG";
+#endif
     }
 #endif // PORTABLE_INSTALL
     return directory.make_preferred();
@@ -242,7 +271,9 @@ CORE_EXPORT std::filesystem::path CoreGetCoreDirectory(void)
     else
     {
         directory = CoreGetLibraryDirectory();
+#ifndef RMGK_IOS
         directory += "/Core";
+#endif
     }
 #endif // PORTABLE_INSTALL
     return directory.make_preferred();
@@ -269,7 +300,9 @@ CORE_EXPORT std::filesystem::path CoreGetPluginDirectory(void)
     else
     {
         directory = CoreGetLibraryDirectory();
+#ifndef RMGK_IOS
         directory += "/Plugin";
+#endif
     }
 #endif // PORTABLE_INSTALL
     return directory.make_preferred();
@@ -289,6 +322,8 @@ CORE_EXPORT std::filesystem::path CoreGetUserConfigDirectory(void)
 #ifdef _WIN32
         directory = get_appdata_directory("Config");
 
+#elif defined(__APPLE__)
+        directory = get_apple_user_directory("Application Support") / "Config";
 #else
         directory = get_var_directory("XDG_CONFIG_HOME", "/RMG", "HOME", "/.config/RMG");
 #endif // _WIN32
@@ -375,6 +410,8 @@ CORE_EXPORT std::filesystem::path CoreGetUserDataDirectory(void)
     {
 #ifdef _WIN32
         directory = get_appdata_directory("Data");
+#elif defined(__APPLE__)
+        directory = get_apple_user_directory("Application Support");
 #else
         directory = get_var_directory("XDG_DATA_HOME", "/RMG", "HOME", "/.local/share/RMG");
 #endif // _WIN32
@@ -396,6 +433,8 @@ CORE_EXPORT std::filesystem::path CoreGetUserCacheDirectory(void)
 #ifdef _WIN32
         directory = get_appdata_directory("Cache");
 
+#elif defined(__APPLE__)
+        directory = get_apple_user_directory("Caches");
 #else
         directory = get_var_directory("XDG_CACHE_HOME", "/RMG", "HOME", "/.cache/RMG");
 #endif // _WIN32
@@ -423,8 +462,15 @@ CORE_EXPORT std::filesystem::path CoreGetSharedDataDirectory(void)
     }
     else
     {
-        directory = CORE_INSTALL_DATADIR;
-        directory += "/RMG";
+#ifdef __APPLE__
+#ifdef RMGK_IOS
+        directory = get_exe_directory() / "Data";
+#else
+        directory = get_exe_directory().parent_path() / "Resources" / "Data";
+#endif
+#else
+        directory = std::filesystem::path(CORE_INSTALL_DATADIR) / "RMG";
+#endif
     }
 #endif // PORTABLE_INSTALL
     return directory.make_preferred();

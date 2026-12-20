@@ -122,7 +122,7 @@ static l_Setting get_setting(SettingsID settingId)
         break;
     case SettingsID::GUI_OpenGLES:
         setting = {SETTING_SECTION_GUI, "OpenGLES", 
-#if defined(__arm__) || defined(__aarch64__)
+#if defined(RMGK_IOS) || (!defined(__APPLE__) && (defined(__arm__) || defined(__aarch64__)))
                     true
 #else
                     false
@@ -409,38 +409,22 @@ static l_Setting get_setting(SettingsID settingId)
 
     case SettingsID::Core_GFX_Plugin:
         setting = {SETTING_SECTION_CORE, "GFX_Plugin", 
-#ifdef _WIN32
-                    std::string("mupen64plus-video-GLideN64.dll"),
-#else
-                    std::string("mupen64plus-video-GLideN64.so"),
-#endif // _WIN32
+                    std::string("mupen64plus-video-GLideN64" CORE_LIBRARY_EXT_STR),
                   };
         break;
     case SettingsID::Core_AUDIO_Plugin:
         setting = {SETTING_SECTION_CORE, "AUDIO_Plugin", 
-#ifdef _WIN32
-                    std::string("RMG-Audio.dll"),
-#else
-                    std::string("RMG-Audio.so"),
-#endif // _WIN32
+                    std::string("RMG-Audio" CORE_LIBRARY_EXT_STR),
                   };
         break;
     case SettingsID::Core_INPUT_Plugin:
         setting = {SETTING_SECTION_CORE, "INPUT_Plugin", 
-#ifdef _WIN32
-                    std::string("RMG-Input.dll"),
-#else
-                    std::string("RMG-Input.so"),
-#endif // _WIN32
+                    std::string("RMG-Input" CORE_LIBRARY_EXT_STR),
                   };
         break;
     case SettingsID::Core_RSP_Plugin:
         setting = {SETTING_SECTION_CORE, "RSP_Plugin", 
-#ifdef _WIN32
-                    std::string("mupen64plus-rsp-hle.dll"),
-#else
-                    std::string("mupen64plus-rsp-hle.so"),
-#endif // _WIN32
+                    std::string("mupen64plus-rsp-hle" CORE_LIBRARY_EXT_STR),
                   };
         break;
 
@@ -461,7 +445,11 @@ static l_Setting get_setting(SettingsID settingId)
         setting = {SETTING_SECTION_M64P, "RandomizeInterrupt", true};
         break;
     case SettingsID::Core_CPU_Emulator:
+        #ifdef __APPLE__
+        setting = {SETTING_SECTION_M64P, "R4300Emulator", 1};
+#else
         setting = {SETTING_SECTION_M64P, "R4300Emulator", 2};
+#endif
         break;
     case SettingsID::Core_DisableExtraMem:
         setting = {SETTING_SECTION_M64P, "DisableExtraMem", false};
@@ -492,7 +480,11 @@ static l_Setting get_setting(SettingsID settingId)
         setting = {SETTING_SECTION_OVERLAY, "RandomizeInterrupt", true};
         break;
     case SettingsID::CoreOverlay_CPU_Emulator:
+#ifdef __APPLE__
+        setting = {SETTING_SECTION_OVERLAY, "CPU_Emulator", 1};
+#else
         setting = {SETTING_SECTION_OVERLAY, "CPU_Emulator", 2};
+#endif
         break;
     case SettingsID::CoreOverlay_DisableExtraMem:
         setting = {SETTING_SECTION_OVERLAY, "DisableExtraMem", false};
@@ -884,11 +876,15 @@ static l_Setting get_setting(SettingsID settingId)
         break;
     case SettingsID::RSP_Fallback:
         setting = {SETTING_SECTION_RSP, "RspFallback", CoreGetPluginDirectory().string() +
-#ifdef _WIN32
-                    "\\RSP\\mupen64plus-rsp-parallel.dll",
+#ifdef RMGK_IOS
+                    "/mupen64plus-rsp-cxd4.framework/mupen64plus-rsp-cxd4",
+#elif defined(__APPLE__)
+                    "/RSP/mupen64plus-rsp-cxd4" CORE_LIBRARY_EXT_STR,
+#elif defined(_WIN32)
+                    "\\RSP\\mupen64plus-rsp-parallel" CORE_LIBRARY_EXT_STR,
 #else
-                    "/RSP/mupen64plus-rsp-parallel.so",
-#endif // _WIN32
+                    "/RSP/mupen64plus-rsp-parallel" CORE_LIBRARY_EXT_STR,
+#endif
                     "", false, true
                   };
         break;

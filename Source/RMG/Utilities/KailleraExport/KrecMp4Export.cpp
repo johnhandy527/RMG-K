@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
+#include <RMG-Core/Library.hpp>
 #include <RMG-Core/Directories.hpp>
 #include <RMG-Core/Error.hpp>
 #include <RMG-Core/GameOptions.hpp>
@@ -288,12 +289,11 @@ static bool runReplayExport(const ReplayExportOptions& options, std::string* err
 
 #ifdef _WIN32
     const std::string coreLibFileName = "mupen64plus";
-    const std::string fileExt = ".dll";
 #else
     const std::string coreLibFileName = "libmupen64plus";
-    const std::string fileExt = ".so";
 #endif
 
+    const std::string fileExt = CORE_LIBRARY_EXT_STR;
     const std::filesystem::path corePath = CoreGetCoreDirectory() / (coreLibFileName + fileExt);
     const std::filesystem::path inputPluginPath = getPluginPath("Input", ("RMG-Input" + fileExt).c_str());
     const std::filesystem::path rspPluginPath = getPluginPath("RSP", ("mupen64plus-rsp-hle" + fileExt).c_str());

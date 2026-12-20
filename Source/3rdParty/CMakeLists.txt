@@ -16,7 +16,10 @@ if(WIN32)
     set(SO_EXT "dll")
     set(GCA_LIB "mupen64plus_input_gca.${SO_EXT}")
     set(CORE_FILE "mupen64plus.dll")
-else(WIN32)
+elseif (APPLE)
+    set(SO_EXT "dylib")
+    set(CORE_FILE "libmupen64plus.dylib")
+else()
     set(SO_EXT "so")
     set(GCA_LIB "libmupen64plus_input_gca.${SO_EXT}")
     set(CORE_FILE "libmupen64plus.so")
@@ -25,6 +28,17 @@ endif(WIN32)
 set(BASE_CMAKE_CONFIGURE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} 
     -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
     -DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} -DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS})
+if (APPLE)
+    list(APPEND BASE_CMAKE_CONFIGURE_ARGS
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.10)
+    # Do not compile the x86 CRC intrinsics on Apple Silicon.
+    set(GLIDEN64_CRC_OPT OFF)
+    set(MAKE_MAC_ARM HOST_CPU=aarch64)
+    set(MAKE_PLUGIN_SHARED SHARED=-dynamiclib)
+else()
+    set(GLIDEN64_CRC_OPT ON)
+endif()
 if (USE_CCACHE)
     set(CMAKE_CONFIGURE_ARGS ${BASE_CMAKE_CONFIGURE_ARGS} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache)
     set(MAKE_CC_COMPILER "ccache ${CMAKE_C_COMPILER}")
@@ -65,9 +79,10 @@ set(SDL3NET_SOURCES
     ${SDL3NET_DIR}/src/SDL_net.c
 )
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL3 REQUIRED sdl3)
+pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
 add_library(SDL3_net STATIC ${SDL3NET_SOURCES})
 target_include_directories(SDL3_net PRIVATE ${SDL3NET_DIR}/include)
+target_link_libraries(SDL3_net PRIVATE PkgConfig::SDL3)
 set(SDL3NET_CFLAGS "-DUSE_SDL3NET -I${SDL3NET_DIR}/include")
 # for some reason MingW needs SDL3 to be linked after SDL3_net,
 # else we get a lot of missing symbol errors, should be harmless
@@ -94,6 +109,10 @@ file(RELATIVE_PATH M64P_CORE_SUBDIR "${M64P_CORE_BUILD_DIR}" "${M64P_CORE_DIR}/s
 file(RELATIVE_PATH SDL3NET_INCLUDE_DIR_FOR_CORE "${M64P_CORE_BUILD_DIR}" "${SDL3NET_DIR}/include")
 set(SDL3NET_CFLAGS_FOR_CORE "-DUSE_SDL3NET -I${SDL3NET_INCLUDE_DIR_FOR_CORE}")
 set(SDL3NET_LDLIBS_FOR_CORE "../$<TARGET_FILE_NAME:SDL3_net> -l${SDL3_LIBRARIES}")
+if (APPLE)
+    string(JOIN " " SDL3_LINK_FLAGS ${SDL3_LDFLAGS})
+    set(SDL3NET_LDLIBS_FOR_CORE "../$<TARGET_FILE_NAME:SDL3_net> ${SDL3_LINK_FLAGS}")
+endif()
 if (WIN32)
     set(SDL3NET_LDLIBS_FOR_CORE "${SDL3NET_LDLIBS_FOR_CORE} -liphlpapi -lws2_32")
 endif (WIN32)
@@ -109,7 +128,7 @@ ExternalProject_Add(mupen64plus-core
         SUBDIR=${M64P_CORE_SUBDIR}
         OSD=0 NEW_DYNAREC=1 NO_ASM=$<BOOL:${NO_ASM}> 
         KEYBINDINGS=0 ACCURATE_FPU=1 VULKAN=0 NETPLAY=$<BOOL:${NETPLAY}> 
-        TARGET=${CORE_FILE} DEBUG=${MAKE_DEBUG}
+        TARGET=${CORE_FILE} DEBUG=${MAKE_DEBUG} ${MAKE_MAC_ARM}
         CC=${MAKE_CC_COMPILER} CXX=${MAKE_CXX_COMPILER}
         OPTFLAGS=${MAKE_OPTFLAGS}
         # TODO: when SDL3_net has made a release,
@@ -138,7 +157,7 @@ ExternalProject_Add(mupen64plus-rsp-cxd4
 
     BUILD_COMMAND ${MAKE_CMD} all -f ${M64P_RSP_CXD4_MAKEFILE}
         SRCDIR=${M64P_RSP_CXD4_SRCDIR}
-        APIDIR=${M64P_RSP_CXD4_APIDIR} DEBUG=${MAKE_DEBUG} POSTFIX=
+        APIDIR=${M64P_RSP_CXD4_APIDIR} DEBUG=${MAKE_DEBUG} POSTFIX= ${MAKE_MAC_ARM} ${MAKE_PLUGIN_SHARED}
         CC=${MAKE_CC_COMPILER} CXX=${MAKE_CXX_COMPILER}
         OPTFLAGS=${MAKE_OPTFLAGS}
     BUILD_IN_SOURCE False
@@ -171,19 +190,20 @@ ExternalProject_Add(mupen64plus-rsp-hle
     BUILD_BYPRODUCTS ${M64P_RSP_HLE_BUILD_DIR}/mupen64plus-rsp-hle.${SO_EXT}
 )
 
-ExternalProject_Add(mupen64plus-rsp-parallel
-    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-rsp-parallel/
+if (NOT APPLE)
+    ExternalProject_Add(mupen64plus-rsp-parallel
+        SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-rsp-parallel/
 
-    INSTALL_COMMAND ""
+        INSTALL_COMMAND ""
 
-    BUILD_IN_SOURCE False
-    BUILD_ALWAYS True
-    CMAKE_ARGS -DUSE_IPO=OFF ${CMAKE_CONFIGURE_ARGS}
-    BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-rsp-parallel
+        BUILD_IN_SOURCE False
+        BUILD_ALWAYS True
+        CMAKE_ARGS -DUSE_IPO=OFF ${CMAKE_CONFIGURE_ARGS}
+        BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-rsp-parallel
 
-    BUILD_BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-rsp-parallel/mupen64plus-rsp-parallel.${SO_EXT}
-)
-
+        BUILD_BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-rsp-parallel/mupen64plus-rsp-parallel.${SO_EXT}
+    )
+endif()
 set(M64P_INPUT_RAPHNETRAW_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-input-raphnetraw")
 file(RELATIVE_PATH M64P_INPUT_RAPHNETRAW_MAKEFILE "${M64P_INPUT_RAPHNETRAW_BUILD_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-input-raphnetraw/projects/unix/Makefile")
 file(RELATIVE_PATH M64P_INPUT_RAPHNETRAW_SRCDIR "${M64P_INPUT_RAPHNETRAW_BUILD_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-input-raphnetraw/src")
@@ -197,7 +217,7 @@ ExternalProject_Add(mupen64plus-input-raphnetraw
 
     BUILD_COMMAND ${MAKE_CMD} all -f ${M64P_INPUT_RAPHNETRAW_MAKEFILE}
         SRCDIR=${M64P_INPUT_RAPHNETRAW_SRCDIR}
-        APIDIR=${M64P_INPUT_RAPHNETRAW_APIDIR} DEBUG=${MAKE_DEBUG}
+        APIDIR=${M64P_INPUT_RAPHNETRAW_APIDIR} DEBUG=${MAKE_DEBUG} ${MAKE_PLUGIN_SHARED}
         CC=${MAKE_CC_COMPILER} CXX=${MAKE_CXX_COMPILER}
         OPTFLAGS=${MAKE_OPTFLAGS}
     BUILD_IN_SOURCE False
@@ -241,7 +261,7 @@ ExternalProject_Add(mupen64plus-video-GLideN64
 
     BUILD_IN_SOURCE False
     BUILD_ALWAYS True
-    CMAKE_ARGS -DMUPENPLUSAPI=ON -DMUPENPLUSAPI_GLIDENUI=ON -DGLIDENUI_QT6=ON -DUSE_IPO=OFF -DUSE_SYSTEM_LIBS=ON -DCRC_OPT=ON ${CMAKE_CONFIGURE_ARGS}
+    CMAKE_ARGS -DMUPENPLUSAPI=ON -DMUPENPLUSAPI_GLIDENUI=ON -DGLIDENUI_QT6=ON -DUSE_IPO=OFF -DUSE_SYSTEM_LIBS=ON -DCRC_OPT=${GLIDEN64_CRC_OPT} ${CMAKE_CONFIGURE_ARGS}
 
     SOURCE_SUBDIR ./src/
     BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-video-GLideN64
@@ -249,19 +269,20 @@ ExternalProject_Add(mupen64plus-video-GLideN64
     BUILD_BYPRODUCTS ${GLIDEN64_BUILD_DIR}/plugin/${GLIDEN64_BUILD_TYPE}/mupen64plus-video-GLideN64.${SO_EXT}
 )
 
-ExternalProject_Add(mupen64plus-video-parallel
-    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-video-parallel
+if (NOT APPLE)
+    ExternalProject_Add(mupen64plus-video-parallel
+        SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mupen64plus-video-parallel
 
-    INSTALL_COMMAND ""
+        INSTALL_COMMAND ""
 
-    BUILD_IN_SOURCE False
-    BUILD_ALWAYS True
-    CMAKE_ARGS -DCONFIG_GUI=ON -DUSE_IPO=OFF ${CMAKE_CONFIGURE_ARGS}
-    BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-video-parallel
+        BUILD_IN_SOURCE False
+        BUILD_ALWAYS True
+        CMAKE_ARGS -DCONFIG_GUI=ON -DUSE_IPO=OFF ${CMAKE_CONFIGURE_ARGS}
+        BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-video-parallel
 
-    BUILD_BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-video-parallel/mupen64plus-video-parallel.${SO_EXT}
-)
-
+        BUILD_BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/mupen64plus-video-parallel/mupen64plus-video-parallel.${SO_EXT}
+    )
+endif()
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/imgui)
 set(IMGUI_SOURCES
     ${IMGUI_DIR}/imgui_draw.cpp
@@ -281,6 +302,10 @@ list(APPEND IMGUI_SOURCES
 add_library(imgui STATIC ${IMGUI_SOURCES})
 target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
 target_include_directories(imgui PRIVATE ${IMGUI_DIR})
+if (APPLE)
+    find_path(RMG_VULKAN_INCLUDE_DIR vulkan/vulkan.h REQUIRED)
+    target_include_directories(imgui PUBLIC "${RMG_VULKAN_INCLUDE_DIR}")
+endif()
 # chat can hold emoji and rarer Han characters, which are past U+FFFF
 target_compile_definitions(imgui PUBLIC IMGUI_USE_WCHAR32)
 
@@ -312,8 +337,10 @@ set(MUPEN64PLUS_PLUGIN_RSP_CXD4 ${BUILD_BYPRODUCTS} PARENT_SCOPE)
 ExternalProject_Get_property(mupen64plus-rsp-hle BUILD_BYPRODUCTS)
 set(MUPEN64PLUS_PLUGIN_RSP_HLE ${BUILD_BYPRODUCTS} PARENT_SCOPE)
 
-ExternalProject_Get_property(mupen64plus-rsp-parallel BUILD_BYPRODUCTS)
-set(MUPEN64PLUS_PLUGIN_RSP_PARALLEL ${BUILD_BYPRODUCTS} PARENT_SCOPE)
+if (NOT APPLE)
+    ExternalProject_Get_property(mupen64plus-rsp-parallel BUILD_BYPRODUCTS)
+    set(MUPEN64PLUS_PLUGIN_RSP_PARALLEL ${BUILD_BYPRODUCTS} PARENT_SCOPE)
+endif()
 
 ExternalProject_Get_property(mupen64plus-input-raphnetraw BUILD_BYPRODUCTS)
 set(MUPEN64PLUS_PLUGIN_INPUT_RAPHNET ${BUILD_BYPRODUCTS} PARENT_SCOPE)
@@ -327,8 +354,10 @@ ExternalProject_Get_property(mupen64plus-video-GLideN64 BUILD_BYPRODUCTS)
 set(MUPEN64PLUS_PLUGIN_GFX_GLIDEN64 ${BUILD_BYPRODUCTS} PARENT_SCOPE)
 set(MUPEN64PLUS_PLUGIN_GFX_GLIDEN64_DATA ${GLIDEN64_CUSTOM_INI} PARENT_SCOPE)
 
-ExternalProject_Get_property(mupen64plus-video-parallel BUILD_BYPRODUCTS)
-set(MUPEN64PLUS_PLUGIN_GFX_PARALLEL ${BUILD_BYPRODUCTS} PARENT_SCOPE)
+if (NOT APPLE)
+    ExternalProject_Get_property(mupen64plus-video-parallel BUILD_BYPRODUCTS)
+    set(MUPEN64PLUS_PLUGIN_GFX_PARALLEL ${BUILD_BYPRODUCTS} PARENT_SCOPE)
+endif()
 
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/imgui PARENT_SCOPE)
 

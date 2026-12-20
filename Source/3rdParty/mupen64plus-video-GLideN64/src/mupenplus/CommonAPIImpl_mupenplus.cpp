@@ -126,13 +126,12 @@ void PluginAPI::FindPluginPath(wchar_t * _strPath)
 		_getWSPath(path, _strPath, true);
 	}
 #elif defined(OS_MAC_OS_X)
-#define MAXPATHLEN 256
-	char path[MAXPATHLEN];
-	uint32_t pathLen = MAXPATHLEN * 2;
+	char path[PLUGIN_PATH_SIZE];
+	uint32_t pathLen = sizeof(path);
 	if (_NSGetExecutablePath(path, &pathLen) == 0) {
 		_getWSPath(path, _strPath, true);
 	}
-#elif defined(OS_ANDROID)
+#elif defined(OS_ANDROID) || defined(OS_IOS)
 	GetUserCachePath(_strPath);
 #endif
 }

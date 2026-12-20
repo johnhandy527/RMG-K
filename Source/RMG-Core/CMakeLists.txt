@@ -5,8 +5,13 @@ project(RMG-Core)
 
 set(CMAKE_CXX_STANDARD 20)
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(MINIZIP REQUIRED minizip)
+if (RMGK_IOS_MINIZIP_TARGET)
+    set(MINIZIP_TARGET ${RMGK_IOS_MINIZIP_TARGET})
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(MINIZIP REQUIRED IMPORTED_TARGET minizip)
+    set(MINIZIP_TARGET PkgConfig::MINIZIP)
+endif()
 # Linked directly: Compression.cpp calls zlib itself, and minizip only
 # lists it as a private dependency on some distributions.
 find_package(ZLIB REQUIRED)
@@ -73,23 +78,29 @@ if (PORTABLE_INSTALL)
     add_definitions(-DPORTABLE_INSTALL)
 endif(PORTABLE_INSTALL)
 
-add_library(RMG-Core SHARED ${RMG_CORE_SOURCES})
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    add_library(RMG-Core STATIC ${RMG_CORE_SOURCES})
+else()
+    add_library(RMG-Core SHARED ${RMG_CORE_SOURCES})
+endif()
 
 if(TARGET GekkoNet)
     target_compile_definitions(RMG-Core PRIVATE RMGK_HAVE_GEKKONET)
     target_link_libraries(RMG-Core PRIVATE GekkoNet)
 endif()
 
-if(UNIX)
-    target_link_libraries(RMG-Core PRIVATE dl)
-endif(UNIX)
+target_link_libraries(RMG-Core PRIVATE ${CMAKE_DL_LIBS})
+if (APPLE)
+    find_package(Iconv REQUIRED)
+    target_link_libraries(RMG-Core PRIVATE Iconv::Iconv)
+endif()
 
 if(WIN32)
     target_link_libraries(RMG-Core PRIVATE wsock32 ws2_32 ${ICONV_LIBRARIES})
 endif(WIN32)
 
 target_link_libraries(RMG-Core PRIVATE
-    ${MINIZIP_LIBRARIES}
+    ${MINIZIP_TARGET}
     ZLIB::ZLIB
     lzma
 )

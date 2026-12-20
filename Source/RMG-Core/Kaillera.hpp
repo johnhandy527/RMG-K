@@ -16,6 +16,11 @@
 #include <functional>
 #include <cstdint>
 
+// All peers in an Apple compatible server room use the cached interpreter.
+CORE_EXPORT void CoreEnableKailleraAppleCrossplay(void);
+CORE_EXPORT bool CoreKailleraAppleCrossplayEnabled(void);
+CORE_EXPORT std::string CoreGetKailleraServerAppName(void);
+
 namespace CoreKaillera
 {
     // Callback function types

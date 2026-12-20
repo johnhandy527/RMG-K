@@ -10,8 +10,8 @@ set(CMAKE_AUTOUIC ON)
 find_package(Qt6 COMPONENTS Gui Widgets Core REQUIRED)
 find_package(SDL3 REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(SPEEX REQUIRED speexdsp)
-pkg_check_modules(SAMPLERATE REQUIRED samplerate)
+pkg_check_modules(SPEEX REQUIRED IMPORTED_TARGET speexdsp)
+pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
 
 set(RMG_AUDIO_SOURCES
     UserInterface/MainDialog.cpp
@@ -34,8 +34,8 @@ target_link_libraries(RMG-Audio
     RMG-Core
     dragonfly-reverb
     SDL3::SDL3
-    ${SPEEX_LIBRARIES}
-    ${SAMPLERATE_LIBRARIES}
+    PkgConfig::SPEEX
+    PkgConfig::SAMPLERATE
     Qt6::Gui Qt6::Widgets
 )
 

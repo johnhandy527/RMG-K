@@ -11,6 +11,28 @@
 #include "Kaillera.hpp"
 #include "Settings.hpp"
 #include "Error.hpp"
+#include "Version.hpp"
+
+#ifdef __APPLE__
+static bool s_AppleCrossplay = true;
+#else
+static bool s_AppleCrossplay = false;
+#endif
+
+CORE_EXPORT void CoreEnableKailleraAppleCrossplay(void)
+{
+    s_AppleCrossplay = true;
+}
+
+CORE_EXPORT bool CoreKailleraAppleCrossplayEnabled(void)
+{
+    return s_AppleCrossplay;
+}
+
+CORE_EXPORT std::string CoreGetKailleraServerAppName(void)
+{
+    return "RMG-K " + CoreGetVersion() + (s_AppleCrossplay ? " [Interpreter]" : "");
+}
 
 #ifdef NETPLAY
 

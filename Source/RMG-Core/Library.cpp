@@ -17,12 +17,25 @@
 // Exported Functions
 //
 
+std::filesystem::path CoreGetLibraryBinaryPath(std::filesystem::path path)
+{
+#ifdef RMGK_IOS
+    if (path.extension() == ".framework")
+    {
+        path /= path.stem();
+    }
+#endif
+    return path;
+}
+
 CORE_EXPORT CoreLibraryHandle CoreOpenLibrary(std::filesystem::path path)
 {
 #ifdef _WIN32
     return LoadLibraryW(path.wstring().c_str());
-#else // Linux
-    return dlopen(path.string().c_str(), RTLD_LAZY);
+#elif defined(RMGK_IOS)
+    return dlopen(CoreGetLibraryBinaryPath(path).c_str(), RTLD_NOW | RTLD_LOCAL);
+#else
+    return dlopen(path.c_str(), RTLD_LAZY);
 #endif
 }
 
@@ -60,6 +73,7 @@ CORE_EXPORT std::string CoreGetLibraryError(void)
 
     return msg;
 #else // Linux
-    return std::string(dlerror());
+    const char* message = dlerror();
+    return message ? message : "unknown dynamic loader error";
 #endif
 }

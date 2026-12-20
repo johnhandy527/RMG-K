@@ -6,7 +6,7 @@ project(RMG-Scripting)
 set(CMAKE_CXX_STANDARD 20)
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(CURL REQUIRED libcurl)
+pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 
 set(RMG_SCRIPTING_SOURCES
     ScriptEngine.cpp
@@ -23,7 +23,7 @@ add_library(RMG-Scripting STATIC ${RMG_SCRIPTING_SOURCES})
 target_link_libraries(RMG-Scripting
     RMG-Core
     quickjs
-    ${CURL_LIBRARIES}
+    PkgConfig::CURL
 )
 
 target_include_directories(RMG-Scripting PUBLIC

@@ -6,6 +6,7 @@
 #include "../kailleraclient.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 
 #ifdef _WIN32
@@ -29,6 +30,7 @@ static inline unsigned long GetTickCount() {
 #define KAILLERA_TIMEOUT_NETSYNC_RETR_INTERVAL 5000
 
 extern int PACKETLOSSCOUNT;
+static std::atomic<bool> kaillera_abort_requested{false};
 static bool kaillera_spoofing = false;  // Set during connect based on kaillera_spoof_ping
 static char kaillera_last_error[256] = "";
 
@@ -401,6 +403,7 @@ void kaillera_ProcessGeneralInstruction(k_instruction * ki) {
 				break;
 			}
 			//KAILLERAC.USERSTAT = 3;
+			kaillera_abort_requested.store(false, std::memory_order_relaxed);
 			KAILLERAC.PLAYERSTAT = 1;
 			KAILLERAC.throughput = ki->load_short();
 			KAILLERAC.dframeno = (KAILLERAC.throughput + 1) * KAILLERAC.conset - 1;
@@ -719,6 +722,11 @@ void kaillera_game_drop(){
 	kaillera_end_game_callback();
 }
 
+void kaillera_request_game_abort()
+{
+    kaillera_abort_requested.store(true, std::memory_order_relaxed);
+}
+
 void kaillera_end_game(){
 	//kaillera_core_debug("kailleraEndGame");
 	if (KAILLERAC.connection) {
@@ -768,7 +776,8 @@ inline void kaillera_GameStartSequence(int size){
 	DWORD ti = p2p_GetTime();
 	DWORD tit = KAILLERA_TIMEOUT_NETSYNC_RETR_INTERVAL + ti;
 	KAILLERAC.connection->send_instruction(&kx);
-	while (KAILLERAC.PLAYERSTAT == 1 && KAILLERAC.connection) {
+	while (KAILLERAC.PLAYERSTAT == 1 && KAILLERAC.connection &&
+		   !kaillera_abort_requested.load(std::memory_order_relaxed)) {
 		if (k_socket::check_sockets(0,100) && KAILLERAC.connection && KAILLERAC.connection->has_data()){
 			k_instruction ki;
 			sockaddr_in saddr;
@@ -894,7 +903,7 @@ inline void kaillera_ProcessGameInstruction(k_instruction * ki) {
 
 int kaillera_modify_play_values (void * values, int size) {
 	n02_TRACE();
-	if (!KAILLERAC.connection) return -1;
+	if (!KAILLERAC.connection || kaillera_abort_requested.load(std::memory_order_relaxed)) return -1;
 
 	if (KAILLERAC.USERSTAT > 2 && KAILLERAC.PLAYERSTAT > 0) {
 		if (KAILLERAC.PLAYERSTAT == 2) {
@@ -911,7 +920,7 @@ int kaillera_modify_play_values (void * values, int size) {
 			int pix = 0;
 			int ttx = 0;
 			do {
-				if (!KAILLERAC.connection) return -1;
+				if (!KAILLERAC.connection || kaillera_abort_requested.load(std::memory_order_relaxed)) return -1;
 				if (KAILLERAC.connection->has_data() || (k_socket::check_sockets(0,pix) && KAILLERAC.connection && KAILLERAC.connection->has_data())){
 					k_instruction ki;
 					sockaddr_in saddr;

@@ -7,9 +7,9 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 6.2 COMPONENTS Gui Widgets Core Svg LinguistTools REQUIRED)
 
-if (NOT WIN32)
+if (NOT WIN32 AND NOT APPLE)
     find_package(Qt6 REQUIRED COMPONENTS DBus)
-endif(NOT WIN32)
+endif()
 
 if (PORTABLE_INSTALL)
     add_definitions(-DPORTABLE_INSTALL)
@@ -50,12 +50,12 @@ endif()
 
 # hidapi for raphnet adapter input test dialog
 find_package(PkgConfig REQUIRED)
-if (WIN32)
-    pkg_check_modules(HIDAPI REQUIRED hidapi)
+if (WIN32 OR APPLE)
+    pkg_check_modules(HIDAPI REQUIRED IMPORTED_TARGET hidapi)
 else()
-    pkg_check_modules(HIDAPI REQUIRED hidapi-hidraw)
+    pkg_check_modules(HIDAPI REQUIRED IMPORTED_TARGET hidapi-hidraw)
 endif()
-pkg_check_modules(LIBUSB1 REQUIRED libusb-1.0)
+pkg_check_modules(LIBUSB1 REQUIRED IMPORTED_TARGET libusb-1.0)
 
 set(RMG_SOURCES
     UserInterface/MainWindow.cpp
@@ -193,7 +193,15 @@ endif(NETPLAY)
 set_source_files_properties(${IMGUI_SOURCES} PROPERTIES GENERATED TRUE)
 list(APPEND RMG_SOURCES ${IMGUI_SOURCES})
 
-if (CMAKE_BUILD_TYPE MATCHES Release)
+if (APPLE)
+    add_executable(RMG MACOSX_BUNDLE ${RMG_SOURCES})
+    set_target_properties(RMG PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.rmgk.emulator
+        MACOSX_BUNDLE_BUNDLE_NAME "RMG-K"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${RMG_BUNDLE_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${RMG_BUNDLE_VERSION}"
+    )
+elseif (CMAKE_BUILD_TYPE MATCHES Release)
     add_executable(RMG WIN32 ${RMG_SOURCES})
 else()
     add_executable(RMG ${RMG_SOURCES})
@@ -223,7 +231,7 @@ target_include_directories(RMG PRIVATE
     ${LIBUSB1_INCLUDE_DIRS}
 )
 
-target_link_libraries(RMG Qt6::Gui Qt6::Widgets Qt6::Svg ${HIDAPI_LIBRARIES} ${LIBUSB1_LIBRARIES} SDL3::SDL3)
+target_link_libraries(RMG Qt6::Gui Qt6::Widgets Qt6::Svg PkgConfig::HIDAPI PkgConfig::LIBUSB1 SDL3::SDL3)
 
 set(RMG_TRANSLATION_TS
     ${CMAKE_CURRENT_SOURCE_DIR}/Translations/rmg_ja_JP.ts
@@ -259,12 +267,14 @@ else()
         QM_FILES_OUTPUT_VARIABLE RMG_TRANSLATION_QM_FILES
     )
 endif()
+if (NOT APPLE)
 add_custom_command(TARGET RMG POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:RMG>/Data/Translations"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RMG_TRANSLATION_QM_FILES}
         "$<TARGET_FILE_DIR:RMG>/Data/Translations"
     VERBATIM
 )
+endif()
 install(FILES ${RMG_TRANSLATION_QM_FILES}
     DESTINATION ${DATA_INSTALL_PATH}/Translations
 )
@@ -275,7 +285,10 @@ endif(WIN32)
 
 if (NOT WIN32)
     find_package(Fontconfig REQUIRED)
-    target_link_libraries(RMG Qt6::DBus Fontconfig::Fontconfig)
+    target_link_libraries(RMG Fontconfig::Fontconfig)
+    if (NOT APPLE)
+        target_link_libraries(RMG Qt6::DBus)
+    endif()
 endif(NOT WIN32)
 
 if (UPDATER)
