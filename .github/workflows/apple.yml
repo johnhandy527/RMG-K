@@ -52,6 +52,8 @@ jobs:
           MACDEPLOYQT: /opt/homebrew/opt/qtbase/bin/macdeployqt
         run: |
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$RUNNER_TEMP/rmgk-stage/RMG-K.app/Contents/Info.plist")" = "${RMG_VERSION#v}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$RUNNER_TEMP/rmgk-stage/RMG-K.app/Contents/Info.plist")" = "RMG.icns"
+          test -s "$RUNNER_TEMP/rmgk-stage/RMG-K.app/Contents/Resources/RMG.icns"
           Package/macOS/Package.sh "$RUNNER_TEMP/rmgk-stage" "$RUNNER_TEMP/RMG-K-macOS-arm64-$RMG_VERSION.zip"
       - uses: actions/upload-artifact@v6
         with:
@@ -82,6 +84,11 @@ jobs:
         run: |
           c++ -std=c++20 -Wall -Wextra -Werror Tests/PeerTraversal.cpp Source/RMG-iOS/PeerTraversal.cpp -o "$RUNNER_TEMP/peer-traversal-test"
           "$RUNNER_TEMP/peer-traversal-test"
+      - name: Check Kaillera directory parsing
+        if: matrix.sdk == 'iphoneos'
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror Tests/KailleraDirectory.cpp Source/RMG-iOS/KailleraDirectory.cpp -o "$RUNNER_TEMP/kaillera-directory-test"
+          "$RUNNER_TEMP/kaillera-directory-test"
       - name: Build iOS app with Xcode
         run: |
           xcodebuild -version
@@ -99,6 +106,7 @@ jobs:
           plutil -lint "$app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "${RMG_VERSION#v}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = "${RMG_VERSION#v}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$app/Info.plist")" = "AppIcon"
           test -f "$app/Data/mupen64plus.ini"
           test -f "$app/Data/GLideN64.custom.ini"
           test -f "$app/Data/gamecontrollerdb.txt"

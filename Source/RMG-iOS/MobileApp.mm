@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "MobileLobby.hpp"
+#import "KailleraServers.hpp"
 #include "MobileVideo.hpp"
 #include "PeerTraversal.hpp"
 
@@ -104,6 +105,7 @@ std::string traversalAddress()
     UITextField* _port;
     UITextField* _nickname;
     UIButton* _connect;
+    UIButton* _browseServers;
     UIButton* _choose;
     UIButton* _play;
     UIButton* _host;
@@ -196,12 +198,13 @@ std::string traversalAddress()
     _choose = [self button:@"Open ROM" action:@selector(chooseROM)];
     _play = [self button:@"Play offline" action:@selector(playOffline)];
     _connect = [self button:@"Connect" action:@selector(toggleConnection)];
+    _browseServers = [self button:@"Servers" action:@selector(browseServers)];
     _host = [self button:@"Host room" action:@selector(hostRoom)];
     _join = [self button:@"Join room" action:@selector(joinRoom:)];
     _start = [self button:@"Start match" action:@selector(startRoom)];
     _leave = [self button:@"Leave room" action:@selector(leaveRoom)];
 
-    UIStackView* address = [[UIStackView alloc] initWithArrangedSubviews:@[_server, _port]];
+    UIStackView* address = [[UIStackView alloc] initWithArrangedSubviews:@[_server, _port, _browseServers]];
     address.spacing = 8;
     UIStackView* actions = [[UIStackView alloc] initWithArrangedSubviews:@[_choose, _play, _connect]];
     actions.distribution = UIStackViewDistributionFillEqually;
@@ -374,6 +377,8 @@ std::string traversalAddress()
     _networkMode.enabled = !_connected && !_connecting && !_playing;
     _server.placeholder = directMode ? @"Connect code" : (lobbyMode ? @"Lobby URL (optional)" : @"Kaillera server address");
     _port.hidden = directMode || lobbyMode;
+    _browseServers.hidden = directMode || lobbyMode;
+    _browseServers.enabled = _initialized && !_connected && !_connecting && !_playing;
     _connect.hidden = directMode;
     [_host setTitle:directMode ? (_direct && _hosting ? @"Copy code" : @"Host code") : @"Host room" forState:UIControlStateNormal];
     [_join setTitle:directMode ? @"Join code" : @"Join room" forState:UIControlStateNormal];
@@ -410,6 +415,22 @@ std::string traversalAddress()
     _start.enabled = _connected && _inRoom && _hosting && !_playing;
     _leave.enabled = _connected && (_inRoom || _pendingRoom) && !_playing;
     [_connect setTitle:_connected ? @"Disconnect" : @"Connect" forState:UIControlStateNormal];
+}
+
+- (void)browseServers
+{
+    if (!_browseServers.enabled) return;
+    [self.view endEditing:YES];
+    __weak MobileController* weakSelf = self;
+    KailleraServers* servers = [[KailleraServers alloc] initWithSelection:^(NSString* host, NSUInteger port) {
+        MobileController* strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_browseServers.enabled) return;
+        strongSelf->_server.text = host;
+        strongSelf->_port.text = [NSString stringWithFormat:@"%lu", (unsigned long)port];
+        strongSelf->_status.text = @"Server selected. Connect to see its rooms.";
+    }];
+    UINavigationController* navigation = [[UINavigationController alloc] initWithRootViewController:servers];
+    [self presentViewController:navigation animated:YES completion:nil];
 }
 
 - (void)chooseROM

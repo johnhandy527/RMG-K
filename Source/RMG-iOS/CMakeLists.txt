@@ -127,7 +127,9 @@ set(resources
     "${THIRD_PARTY}/SDL_GameControllerDB/gamecontrollerdb.txt"
     "${THIRD_PARTY}/mupen64plus-video-GLideN64/ini/GLideN64.custom.ini")
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/Data)
-add_executable(RMG-K-iOS MACOSX_BUNDLE MobileApp.mm MobileVideo.mm MobileLobby.mm PeerTraversal.cpp LobbyManifest.cpp LobbySync.cpp ${resources})
+set(ios_assets "${CMAKE_CURRENT_SOURCE_DIR}/Assets.xcassets")
+set_source_files_properties("${ios_assets}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+add_executable(RMG-K-iOS MACOSX_BUNDLE MobileApp.mm MobileVideo.mm MobileLobby.mm KailleraServers.mm KailleraDirectory.cpp PeerTraversal.cpp LobbyManifest.cpp LobbySync.cpp ${resources} "${ios_assets}")
 target_compile_features(RMG-K-iOS PRIVATE cxx_std_20)
 target_compile_options(RMG-K-iOS PRIVATE -fobjc-arc)
 target_include_directories(RMG-K-iOS PRIVATE "${CMAKE_SOURCE_DIR}/Source")
@@ -142,6 +144,7 @@ set_target_properties(RMG-K-iOS PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${RMG_BUNDLE_VERSION}"
     XCODE_GENERATE_SCHEME YES
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+    XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
     XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "$(inherited) @executable_path/Frameworks"
     XCODE_EMBED_FRAMEWORKS "SDL3-shared;RMG-Input;RMG-Audio;mupen64plus-video-GLideN64"
     XCODE_EMBED_FRAMEWORKS_REMOVE_HEADERS_ON_COPY YES

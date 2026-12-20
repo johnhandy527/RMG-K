@@ -194,9 +194,12 @@ set_source_files_properties(${IMGUI_SOURCES} PROPERTIES GENERATED TRUE)
 list(APPEND RMG_SOURCES ${IMGUI_SOURCES})
 
 if (APPLE)
-    add_executable(RMG MACOSX_BUNDLE ${RMG_SOURCES})
+    set(mac_icon "${CMAKE_CURRENT_SOURCE_DIR}/UserInterface/Resource/RMG.icns")
+    set_source_files_properties("${mac_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    add_executable(RMG MACOSX_BUNDLE ${RMG_SOURCES} "${mac_icon}")
     set_target_properties(RMG PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER com.rmgk.emulator
+        MACOSX_BUNDLE_ICON_FILE RMG.icns
         MACOSX_BUNDLE_BUNDLE_NAME "RMG-K"
         MACOSX_BUNDLE_BUNDLE_VERSION "${RMG_BUNDLE_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${RMG_BUNDLE_VERSION}"
