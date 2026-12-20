@@ -33,6 +33,12 @@ while IFS= read -r -d '' file; do
 done < <(find "$contents/PlugIns" "$contents/Frameworks" -name '*.dylib' -type f -print0)
 "${MACDEPLOYQT:-macdeployqt}" "$app" "${deploy_args[@]}" -no-codesign -always-overwrite
 
+# macdeployqt can copy Homebrew dylibs with their original install IDs. Those
+# IDs are metadata rather than dependencies, but normalize them before audit.
+while IFS= read -r -d '' file; do
+    install_name_tool -id "@rpath/$(basename "$file")" "$file"
+done < <(find "$contents/Frameworks" -name '*.dylib' -type f -print0)
+
 # A package that needs Homebrew or a build directory is unusable on another Mac.
 while IFS= read -r -d '' file; do
     if file -b "$file" | grep -q '^Mach-O'; then
