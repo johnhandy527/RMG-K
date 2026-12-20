@@ -2,7 +2,7 @@ name: RMG
 
 on:
   push:
-    branches: [master]
+    branches: [master, "coderabbit/ios-macos-crossplay-support/88d3b682"]
     tags: ['v*']
     # Doc-only changes don't need a build (tag pushes ignore this filter)
     paths-ignore: ['**.md', '**.html']
