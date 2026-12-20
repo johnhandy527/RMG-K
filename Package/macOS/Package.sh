@@ -42,9 +42,16 @@ done < <(find "$contents/Frameworks" -name '*.dylib' -type f -print0)
 # A package that needs Homebrew or a build directory is unusable on another Mac.
 while IFS= read -r -d '' file; do
     if file -b "$file" | grep -q '^Mach-O'; then
+        # otool -L lists a dylib or framework's own install ID first. That
+        # identifier does not load a library and need not be a bundle path.
+        self_id="$(otool -D "$file" 2>/dev/null | sed -n '2p')" || self_id=""
+        self_id="${self_id#"${self_id%%[![:space:]]*}"}"
         otool -L "$file" | tail -n +2 | while IFS= read -r dependency; do
             dependency="${dependency% (compatibility version*}"
             dependency="${dependency#"${dependency%%[![:space:]]*}"}"
+            if [[ -n "$self_id" && "$dependency" == "$self_id" ]]; then
+                continue
+            fi
             case "$dependency" in
                 @* | /System/Library/* | /usr/lib/*) ;;
                 *) echo "$file uses an external library: $dependency" >&2; exit 1 ;;
