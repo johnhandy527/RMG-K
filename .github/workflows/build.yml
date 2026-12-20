@@ -112,6 +112,18 @@ jobs:
           cmake --build "$build_dir" --parallel "$(nproc)"
           cmake --install "$build_dir" --strip --prefix="$bin_dir/usr"
         shell: bash
+      - name: Test Apple peer protocols
+        if: ${{ matrix.features == 'ON' && matrix.architecture == 'x86_64' && matrix.configuration == 'Release' }}
+        run: |
+          core_dir="$PWD/Build/AppImage/Source/RMG-Core"
+          c++ -std=c++20 -Wall -Wextra -Werror -ISource Tests/PeerTraversal.cpp Source/RMG-iOS/PeerTraversal.cpp -o "$RUNNER_TEMP/peer-traversal-test"
+          "$RUNNER_TEMP/peer-traversal-test"
+          for test in LobbySync LobbyManifest; do
+            c++ -std=c++20 -Wall -Wextra -Werror -ISource "Tests/$test.cpp" Source/RMG-iOS/LobbySync.cpp Source/RMG-iOS/LobbyManifest.cpp \
+              -L"$core_dir" -Wl,-rpath,"$core_dir" -lRMG-Core -lz -o "$RUNNER_TEMP/$test-test"
+            "$RUNNER_TEMP/$test-test"
+          done
+        shell: bash
       - name: Create AppImage
         if: ${{ matrix.features == 'ON' && matrix.architecture == 'x86_64' && matrix.configuration == 'Release' }}
         run: |
