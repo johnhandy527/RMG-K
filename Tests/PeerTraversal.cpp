@@ -1,4 +1,5 @@
 #include "../Source/RMG-iOS/PeerTraversal.hpp"
+#include "../Source/n02/peer_identity.h"
 
 #include <cassert>
 #include <string>
@@ -19,6 +20,9 @@ int main()
         [&](const auto& ip, int port) { connects.push_back(ip + ":" + std::to_string(port)); return true; },
         [](const auto&, const auto&) {});
 
+    assert(peer_identity::matches(peer_identity::message("v1"), "v1"));
+    assert(!peer_identity::matches(peer_identity::message("v1"), "v2"));
+    assert(!peer_identity::matches("RMGK:MODE:STD", "v1"));
     assert(PeerTraversal::normalizeCode("abc-003") == "ABC@3");
     assert(PeerTraversal::normalizeCode("AB@3").empty());
     assert(PeerTraversal::normalizeCode("ABC@9999").empty());

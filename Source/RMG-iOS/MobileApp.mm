@@ -13,6 +13,7 @@
 #include <RMG-Core/Error.hpp>
 #include <RMG-Core/Kaillera.hpp>
 #include <RMG-Core/Plugins.hpp>
+#include <RMG-Core/Version.hpp>
 #define CORE_INTERNAL
 #include <RMG-Core/Settings.hpp>
 #undef CORE_INTERNAL
@@ -24,6 +25,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <n02_client.h>
+#include <peer_identity.h>
 
 #include <algorithm>
 #include <chrono>
@@ -118,6 +120,7 @@ std::string traversalAddress()
     std::unique_ptr<PeerTraversal> _traversal;
     std::string _traversalAddress;
     std::uint64_t _nextP2PPing;
+    std::uint64_t _directCompatibilityDeadline;
     bool _probeLobby;
     bool _probeLobbyRequested;
     bool _lobbyMatch;
@@ -125,6 +128,7 @@ std::string traversalAddress()
     bool _directPeer;
     bool _directModeKnown;
     bool _directGameMatches;
+    bool _directPeerCompatible;
     bool _directReady;
     bool _initialized;
     bool _connecting;
@@ -394,7 +398,7 @@ std::string traversalAddress()
         _server.enabled = _nickname.enabled = !_connected && !_connecting;
         _join.enabled = _initialized && !_playing && !_connected && !_connecting && !_rom.empty();
         _host.enabled = _join.enabled || (_direct && _hosting && _traversal && _traversal->isOpen() && !_playing);
-        _start.enabled = _direct && _directPeer && _directModeKnown && _directGameMatches && !_playing;
+        _start.enabled = _direct && _directPeer && _directModeKnown && _directGameMatches && _directPeerCompatible && !_playing;
         _leave.enabled = _direct && !_playing;
         return;
     }
@@ -551,7 +555,7 @@ std::string traversalAddress()
             self->_traversalAddress = address;
             self->_direct = self->_connected = true;
             self->_hosting = hosting;
-            self->_directPeer = self->_directReady = false;
+            self->_directPeer = self->_directReady = self->_directPeerCompatible = false;
             self->_directModeKnown = self->_directGameMatches = hosting;
             __weak MobileController* weakSelf = self;
             self->_traversal = std::make_unique<PeerTraversal>(
@@ -600,7 +604,7 @@ std::string traversalAddress()
     n02::activateMode(1);
     _traversalAddress.clear();
     _direct = _connected = _hosting = _directPeer = _directReady = false;
-    _directModeKnown = _directGameMatches = false;
+    _directModeKnown = _directGameMatches = _directPeerCompatible = false;
     _status.text = @"Disconnected.";
     [self updateControls];
 }
@@ -609,20 +613,23 @@ std::string traversalAddress()
 {
     if (!_direct) return;
     _directPeer = true;
+    _directCompatibilityDeadline = nowMillis() + 5000;
     if (_hosting)
     {
         char mode[] = "RMGK:MODE:STD";
         p2p_send_chat(mode);
+        std::string identity = peer_identity::message(CoreGetVersion());
+        p2p_send_chat(identity.data());
     }
-    _status.text = _directGameMatches ? @"Peer connected. Both players must select Ready." :
-        @"The peer must use this RMG-K build with Apple crossplay enabled.";
+    _status.text = _directPeerCompatible ? @"Peer connected. Both players must select Ready." :
+        @"Waiting for the peer's build confirmation.";
     [self updateControls];
 }
 
 - (void)directPeerLeft
 {
     if (!_direct) return;
-    _directPeer = _directReady = false;
+    _directPeer = _directReady = _directPeerCompatible = false;
     _directModeKnown = _directGameMatches = _hosting;
     if (_playing) [self stopGame];
     _status.text = @"Peer disconnected.";
@@ -632,11 +639,9 @@ std::string traversalAddress()
 - (void)directPeerVersion:(NSString*)version
 {
     if (!_direct || !_hosting) return;
-    if (bytes(version) != CoreGetKailleraServerAppName())
-    {
-        _directGameMatches = false;
+    _directPeerCompatible = bytes(version) == CoreGetKailleraServerAppName();
+    if (!_directPeerCompatible)
         _status.text = @"The peer must use this RMG-K build with Apple crossplay enabled.";
-    }
     [self updateControls];
 }
 
@@ -651,10 +656,18 @@ std::string traversalAddress()
 - (void)directMessage:(NSString*)message
 {
     if (!_direct || _hosting) return;
-    if ([message isEqualToString:@"RMGK:MODE:STD"])
+    if ([message hasPrefix:@"RMGK:APPLE:"])
+    {
+        _directPeerCompatible = peer_identity::matches(bytes(message), CoreGetVersion());
+        if (!_directPeerCompatible && _directReady) { p2p_set_ready(false); _directReady = false; }
+        _status.text = _directPeerCompatible ? @"Build confirmed. Both players must select Ready." :
+            @"The host must use this RMG-K build with Apple crossplay enabled.";
+    }
+    else if ([message isEqualToString:@"RMGK:MODE:STD"])
     {
         _directModeKnown = true;
-        _status.text = @"Standard netplay selected. Both players must select Ready.";
+        _status.text = _directPeerCompatible ? @"Standard netplay selected. Both players must select Ready." :
+            @"Waiting for the host's build confirmation.";
     }
     else if ([message isEqualToString:@"RMGK:MODE:RB"])
     {
@@ -804,7 +817,7 @@ std::string traversalAddress()
 - (void)startMatch:(NSString*)name player:(int)player players:(int)players
 {
     if (!_active || _rom.empty() || bytes(name) != _gameName || player < 1 || player > players || players > 4 ||
-        (_direct && (!_directPeer || !_directModeKnown || !_directGameMatches)))
+        (_direct && (!_directPeer || !_directModeKnown || !_directGameMatches || !_directPeerCompatible)))
     {
         CoreEndKailleraGame();
         _status.text = @"Could not start: the room must use the currently open ROM.";
@@ -906,6 +919,8 @@ std::string traversalAddress()
             if (!_traversal->error().empty()) _status.text = display(_traversal->error());
             else if (_hosting && !_directPeer && _traversal->isOpen())
                 _status.text = [@"Share connect code: " stringByAppendingString:display(_traversal->code())];
+            if (_directPeer && !_directPeerCompatible && now >= _directCompatibilityDeadline)
+                _status.text = @"The peer must use this RMG-K build with Apple crossplay enabled.";
             if (_directPeer && now >= _nextP2PPing) { p2p_ping(); _nextP2PPing = now + 1000; }
         }
     }

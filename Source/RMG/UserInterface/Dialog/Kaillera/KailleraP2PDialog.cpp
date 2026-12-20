@@ -19,6 +19,8 @@ namespace LobbyTheme = UserInterface::Dialog::LobbyTheme;
 
 #include <RMG-Core/Emulation.hpp>
 #include <RMG-Core/Kaillera.hpp>
+#include <RMG-Core/Version.hpp>
+#include <peer_identity.h>
 #include <RMG-Core/Settings.hpp>
 
 #include "common/k_socket.h"
@@ -2989,6 +2991,7 @@ void KailleraP2PDialog::onSsrvPacketReceived(QByteArray cmd, QByteArray saddr)
 
 void KailleraP2PDialog::onChatReceived(QString nick, QString message)
 {
+    if (message.startsWith("RMGK:APPLE:")) return;
     if (message.startsWith("Using version:"))
     {
         return;
@@ -3321,6 +3324,11 @@ void KailleraP2PDialog::onPeerJoined()
         QApplication::alert(this);
     }
     sendGameLayer();
+    if (m_isHost && CoreApplePeerCrossplayEnabled())
+    {
+        std::string identity = peer_identity::message(CoreGetVersion());
+        p2p_send_chat(identity.data());
+    }
     sendRollbackDelaySettings(true);
     sendRollbackPredictionSettings(true);
     sendRollbackPacingSettings(true);
