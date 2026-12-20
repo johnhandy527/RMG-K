@@ -10,12 +10,20 @@
 #include <windows.h>
 #else
 #include <cstdlib>
+#include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
 #include <locale.h>
+#include <signal.h>
 #include <unistd.h>
+#ifdef __linux__
 #include <sys/syscall.h>
+#endif
 #include <sys/wait.h>
+#ifdef __APPLE__
+#include <chrono>
+#include <thread>
+#endif
 #endif
 
 namespace KailleraExport
@@ -193,6 +201,31 @@ static bool runCommandWithCapturedOutputPosix(const std::vector<std::string> arg
         //Close unused write pipe
         close(rwPipe[WRITE_PIPE]);
 
+        int childExitCode = 0;
+#ifdef __APPLE__
+        // macOS has no pidfd. Poll the child without reaping it twice and
+        // keep the same bounded wait used for encoder probes on Linux.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;)
+        {
+            const pid_t result = waitpid(childPid, &childExitCode, WNOHANG);
+            if (result == childPid)
+                break;
+            if (result == -1 && errno != EINTR)
+            {
+                close(rwPipe[READ_PIPE]);
+                return false;
+            }
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                kill(childPid, SIGKILL);
+                while (waitpid(childPid, &childExitCode, 0) == -1 && errno == EINTR) {}
+                close(rwPipe[READ_PIPE]);
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+#else
         int fd = syscall(SYS_pidfd_open, childPid, 0);
         struct pollfd pfd = {fd, POLLIN, 0};
 
@@ -218,10 +251,10 @@ static bool runCommandWithCapturedOutputPosix(const std::vector<std::string> arg
         }
 
         //Wait for the child process to exit
-        int childExitCode;
         waitpid(childPid, &childExitCode, 0);
 
         close(fd);
+#endif
 
         if (WIFEXITED(childExitCode))
         {
@@ -697,11 +730,13 @@ bool FfmpegEncoder::openEncoder(const FfmpegEncoderConfig& config, std::string* 
         return fail(errorMessage, "Failed to create FFmpeg stdin pipe");
     }
 
+#ifdef F_SETPIPE_SZ
     //As defined in /proc/sys/fs/pipe-max-size
     const int maxPipeSize = 16 << 16;
 
     //Set the write pipe's capacity to the max unprivileged size - the pipe will continue with the default value if it fails
     fcntl(rwPipe[WRITE_PIPE], F_SETPIPE_SZ, maxPipeSize);
+#endif
 
     m_ProcessPid = fork();
 
