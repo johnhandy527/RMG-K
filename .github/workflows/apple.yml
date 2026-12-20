@@ -86,8 +86,9 @@ jobs:
             -DCMAKE_POLICY_VERSION_MINIMUM=3.10
           cmake --build "Build/$IOS_SDK" --config Release --target RMG-K-iOS --parallel 3 -- \
             CODE_SIGNING_ALLOWED=NO
-          app="$(find "$PWD/Build/$IOS_SDK" -type d -name RMG-K-iOS.app -print -quit)"
-          test -n "$app"
+          info="$(find "$PWD/Build/$IOS_SDK" -type f -path '*/RMG-K-iOS.app/Info.plist' -print -quit)"
+          test -n "$info"
+          app="${info%/Info.plist}"
           echo "IOS_APP=$app" >> "$GITHUB_ENV"
           plutil -lint "$app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "${RMG_VERSION#v}"
