@@ -4,9 +4,11 @@
 
 #import "MobileLobby.hpp"
 #import "KailleraServers.hpp"
+#import "KailleraRoomViews.hpp"
 #import "PickerCompatibility.hpp"
 #include "MobileVideo.hpp"
 #include "PeerTraversal.hpp"
+#include "KailleraRooms.hpp"
 
 #include <RMG-Core/CachedRomHeaderAndSettings.hpp>
 #include <RMG-Core/Core.hpp>
@@ -30,6 +32,7 @@
 #include <peer_identity.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <map>
@@ -38,10 +41,10 @@
 
 namespace
 {
-struct Room
+struct RoomPlayer
 {
     std::string name;
-    std::string emulator;
+    int ping;
 };
 
 NSString* display(const std::string& value)
@@ -93,6 +96,10 @@ std::string traversalAddress()
 - (void)directHostedGame:(NSString*)game;
 - (void)directMessage:(NSString*)message;
 - (void)directPeerVersion:(NSString*)version;
+- (void)refreshKailleraRooms;
+- (void)refreshKailleraRoom;
+- (void)showKailleraRoom;
+- (void)probeKailleraRooms;
 @end
 
 @implementation MobileController
@@ -120,7 +127,13 @@ std::string traversalAddress()
     std::filesystem::path _rom;
     std::string _gameName;
     std::string _romMd5;
-    std::map<unsigned int, Room> _rooms;
+    std::map<unsigned int, KailleraRoom> _rooms;
+    std::atomic<std::uint64_t> _kailleraGeneration;
+    std::atomic<std::uint64_t> _kailleraRoomGeneration;
+    std::map<unsigned short, RoomPlayer> _roomPlayers;
+    NSMutableArray<NSString*>* _roomMessages;
+    __weak KailleraRoomListController* _roomList;
+    __weak KailleraRoomController* _roomView;
     std::unique_ptr<PeerTraversal> _traversal;
     std::string _traversalAddress;
     std::uint64_t _nextP2PPing;
@@ -169,6 +182,8 @@ std::string traversalAddress()
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    _kailleraGeneration.store(0);
+    _kailleraRoomGeneration.store(0);
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     _game = [[GameView alloc] initWithFrame:self.view.bounds];
     _game.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -187,6 +202,7 @@ std::string traversalAddress()
     _networkMode = [[UISegmentedControl alloc] initWithItems:@[@"Server rooms", @"Direct code", @"Rollback"]];
     _networkMode.selectedSegmentIndex = 0;
     _lobby = [[MobileLobby alloc] init];
+    _roomMessages = [NSMutableArray array];
     _lobby.delegate = self;
     [_networkMode addTarget:self action:@selector(networkModeChanged) forControlEvents:UIControlEventValueChanged];
 
@@ -273,6 +289,7 @@ std::string traversalAddress()
         [result writeToURL:[documents URLByAppendingPathComponent:@"picker-probe.txt"]
                 atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
     }
+    if (success && [arguments containsObject:@"--probe-kaillera-rooms"]) [self probeKailleraRooms];
     NSUInteger index = [arguments indexOfObject:@"--probe-lobby"];
     if (success && index != NSNotFound && index + 1 < arguments.count)
     {
@@ -281,6 +298,49 @@ std::string traversalAddress()
         [_lobby connectURL:url nickname:@"CIPlayer" romPath:@"/dev/null" romName:@"Fixture"
                     romMD5:@"0123456789abcdef0123456789abcdef"];
     }
+}
+
+- (void)probeKailleraRooms
+{
+    _kailleraGeneration.fetch_add(1);
+    _connected = _inRoom = true;
+    _rooms.clear(); _roomPlayers.clear(); [_roomMessages removeAllObjects];
+    _rom = "/fixture.z64"; _gameName = "Fixture";
+    auto& callbacks = n02::getUICallbacks();
+    std::string app = CoreGetKailleraServerAppName();
+    char game[] = "Fixture", other[] = "Other", host[] = "Host", users[] = "1/4", message[] = "Hello";
+    callbacks.kailleraGameAddCallback(game, 1, app.data(), host, users, 0);
+    callbacks.kailleraGameAddCallback(other, 2, app.data(), host, users, 0);
+    callbacks.kailleraGameStatusChangeCallback(1, 0, 2, 4);
+    callbacks.kailleraPlayerAddCallback(host, 12, 7, 1);
+    callbacks.kailleraGameChatCallback(host, message);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        auto room = self->_rooms.find(1);
+        BOOL passed = self->_rooms.size() == 2 && room != self->_rooms.end() && room->second.players == "2/4" &&
+            roomCompatibility(room->second, self->_gameName, CoreGetKailleraServerAppName()) == KailleraRoomCompatibility::Compatible &&
+            self->_roomPlayers.count(7) == 1 && self->_roomMessages.count == 1 &&
+            [self->_roomMessages.firstObject isEqualToString:@"Host: Hello"] && ProbeKailleraRoomViews();
+        auto& cb = n02::getUICallbacks();
+        cb.kailleraPlayerLeftCallback(nullptr, 7);
+        cb.kailleraGameCloseCallback(2);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL removed = passed && self->_roomPlayers.empty() && self->_rooms.size() == 1;
+            char stale[] = "Stale", owner[] = "Host", users[] = "1/4";
+            std::string version = CoreGetKailleraServerAppName();
+            n02::getUICallbacks().kailleraGameAddCallback(stale, 99, version.data(), owner, users, 0);
+            self->_kailleraGeneration.fetch_add(1);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL result = removed && self->_rooms.count(99) == 0;
+                self->_connected = self->_inRoom = false;
+                self->_rooms.clear(); self->_roomPlayers.clear(); [self->_roomMessages removeAllObjects];
+                self->_rom.clear(); self->_gameName.clear();
+                [self updateControls];
+                NSURL* documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+                [(result ? @"PASS\n" : @"FAIL\n") writeToURL:[documents URLByAppendingPathComponent:@"kaillera-rooms-probe.txt"]
+                    atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
+            });
+        });
+    });
 }
 
 - (void)installKailleraCallbacks
@@ -321,13 +381,26 @@ std::string traversalAddress()
         controller->_traversal->receive(packet, nowMillis());
         [controller updateControls];
     };
-    callbacks.kailleraGameAddCallback = [weakSelf](char* name, unsigned int id, char* emulator, char*, char*, char) {
-        [weakSelf setRoom:id name:name emulator:emulator];
+    callbacks.kailleraGameAddCallback = [weakSelf](char* name, unsigned int id, char* emulator, char* owner, char* users, char status) {
+        [weakSelf setRoom:id name:name emulator:emulator owner:owner users:users status:status];
     };
-    callbacks.kailleraGameCreateCallback = [weakSelf](char* name, unsigned int id, char* emulator, char*) {
-        [weakSelf setRoom:id name:name emulator:emulator];
+    callbacks.kailleraGameCreateCallback = [weakSelf](char* name, unsigned int id, char* emulator, char* owner) {
+        [weakSelf setRoom:id name:name emulator:emulator owner:owner users:"1/?" status:0];
     };
     callbacks.kailleraGameCloseCallback = [weakSelf](unsigned int id) { [weakSelf removeRoom:id]; };
+    callbacks.kailleraGameStatusChangeCallback = [weakSelf](unsigned int id, char status, int players, int maxPlayers) {
+        [weakSelf updateRoom:id status:status players:players maximum:maxPlayers];
+    };
+    callbacks.kailleraPlayerAddCallback = [weakSelf](char* name, int ping, unsigned short id, char) {
+        [weakSelf setRoomPlayer:id name:name ping:ping];
+    };
+    callbacks.kailleraPlayerJoinedCallback = [weakSelf](char* name, int ping, unsigned short id, char) {
+        [weakSelf setRoomPlayer:id name:name ping:ping];
+    };
+    callbacks.kailleraPlayerLeftCallback = [weakSelf](char*, unsigned short id) { [weakSelf removeRoomPlayer:id]; };
+    callbacks.kailleraGameChatCallback = [weakSelf](char* name, char* message) {
+        [weakSelf roomChatFrom:name message:message];
+    };
     callbacks.kailleraUserGameCreateCallback = [weakSelf] { [weakSelf setInRoom:YES]; };
     callbacks.kailleraUserGameJoinedCallback = [weakSelf] { [weakSelf setInRoom:YES]; };
     callbacks.kailleraUserGameClosedCallback = [weakSelf] { [weakSelf setInRoom:NO]; };
@@ -345,29 +418,101 @@ std::string traversalAddress()
 }
 
 - (void)setRoom:(unsigned int)roomID name:(const char*)name emulator:(const char*)emulator
+          owner:(const char*)owner users:(const char*)users status:(int)status
 {
     // All n02 callbacks for room metadata run on the polling thread.
     // During login that is the worker; during lobby polling it is the UI thread.
-    Room room{name ? name : "", emulator ? emulator : ""};
-    dispatch_async(dispatch_get_main_queue(), ^{ self->_rooms[roomID] = room; });
+    KailleraRoom room{name ? name : "", emulator ? emulator : "", owner ? owner : "", users ? users : "", status};
+    const auto generation = _kailleraGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_kailleraGeneration.load() != generation || self->_networkMode.selectedSegmentIndex != 0 ||
+            (!self->_connecting && !self->_connected)) return;
+        self->_rooms[roomID] = room;
+        [self refreshKailleraRooms];
+    });
 }
 
 - (void)removeRoom:(unsigned int)roomID
 {
-    dispatch_async(dispatch_get_main_queue(), ^{ self->_rooms.erase(roomID); });
+    const auto generation = _kailleraGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_kailleraGeneration.load() != generation) return;
+        self->_rooms.erase(roomID); [self refreshKailleraRooms];
+    });
+}
+
+- (void)updateRoom:(unsigned int)roomID status:(int)status players:(int)players maximum:(int)maximum
+{
+    const auto generation = _kailleraGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_kailleraGeneration.load() != generation) return;
+        auto room = self->_rooms.find(roomID);
+        if (room == self->_rooms.end()) return;
+        room->second.status = status;
+        room->second.players = std::to_string(players) + "/" + (maximum > 0 ? std::to_string(maximum) : "?");
+        [self refreshKailleraRooms];
+    });
+}
+
+- (void)setRoomPlayer:(unsigned short)playerID name:(const char*)name ping:(int)ping
+{
+    RoomPlayer player{name ? name : "", ping};
+    const auto generation = _kailleraGeneration.load();
+    const auto roomGeneration = _kailleraRoomGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_kailleraGeneration.load() != generation || self->_kailleraRoomGeneration.load() != roomGeneration ||
+            !self->_connected || (!self->_inRoom && !self->_pendingRoom)) return;
+        self->_roomPlayers[playerID] = player;
+        [self refreshKailleraRoom];
+    });
+}
+
+- (void)removeRoomPlayer:(unsigned short)playerID
+{
+    const auto generation = _kailleraGeneration.load();
+    const auto roomGeneration = _kailleraRoomGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_kailleraGeneration.load() != generation || self->_kailleraRoomGeneration.load() != roomGeneration) return;
+        self->_roomPlayers.erase(playerID);
+        [self refreshKailleraRoom];
+    });
+}
+
+- (void)roomChatFrom:(const char*)name message:(const char*)message
+{
+    NSString* sender = display(name ? name : "");
+    NSString* text = display(message ? message : "");
+    const auto generation = _kailleraGeneration.load();
+    const auto roomGeneration = _kailleraRoomGeneration.load();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_kailleraGeneration.load() != generation || self->_kailleraRoomGeneration.load() != roomGeneration ||
+            !self->_connected || (!self->_inRoom && !self->_pendingRoom)) return;
+        [self->_roomMessages addObject:[NSString stringWithFormat:@"%@: %@", sender, text]];
+        if (self->_roomMessages.count > 200) [self->_roomMessages removeObjectAtIndex:0];
+        [self refreshKailleraRoom];
+    });
 }
 
 - (void)setInRoom:(BOOL)inRoom
 {
+    const auto generation = _kailleraGeneration.load();
+    const auto roomGeneration = _kailleraRoomGeneration.load();
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self->_connected)
+        if (self->_kailleraGeneration.load() != generation || self->_kailleraRoomGeneration.load() != roomGeneration || !self->_connected)
             return;
+        BOOL wasInRoom = self->_inRoom;
         self->_inRoom = inRoom;
         self->_pendingRoom = false;
         if (!inRoom)
+        {
             self->_hosting = false;
-        self->_status.text = inRoom ? @"In the Kaillera room." : @"Connected to the Kaillera server.";
+            self->_roomPlayers.clear();
+            [self->_roomMessages removeAllObjects];
+            if (wasInRoom) [self->_roomView dismissViewControllerAnimated:YES completion:nil];
+        }
+        self->_status.text = inRoom ? @"In the Kaillera room. Tap Room for chat and players." : @"Connected to the Kaillera server.";
         [self updateControls];
+        if (inRoom && !self.presentedViewController && !self->_playing) [self showKailleraRoom];
     });
 }
 
@@ -393,7 +538,7 @@ std::string traversalAddress()
     _browseServers.enabled = _initialized && !_connected && !_connecting && !_playing;
     _connect.hidden = directMode;
     [_host setTitle:directMode ? (_direct && _hosting ? @"Copy code" : @"Host code") : @"Host room" forState:UIControlStateNormal];
-    [_join setTitle:directMode ? @"Join code" : @"Join room" forState:UIControlStateNormal];
+    [_join setTitle:directMode ? @"Join code" : (lobbyMode ? @"Join room" : (_inRoom ? @"Room" : @"Rooms")) forState:UIControlStateNormal];
     [_start setTitle:directMode ? (_directReady ? @"Not ready" : @"Ready") : @"Start match" forState:UIControlStateNormal];
     [_leave setTitle:directMode ? @"Disconnect" : @"Leave room" forState:UIControlStateNormal];
     _pickerOptions.enabled = _initialized && !_playing && !_connecting && !_inRoom && !_pendingRoom && !_importing;
@@ -432,7 +577,8 @@ std::string traversalAddress()
     _play.enabled = _choose.enabled && !_rom.empty() && !_connected;
     _connect.enabled = _initialized && !_connecting && !_playing;
     _server.enabled = _port.enabled = _nickname.enabled = !_connected && !_connecting;
-    _host.enabled = _join.enabled = _connected && !_inRoom && !_pendingRoom && !_rom.empty();
+    _host.enabled = _connected && !_inRoom && !_pendingRoom && !_rom.empty();
+    _join.enabled = _connected && !_pendingRoom && !_playing;
     _start.enabled = _connected && _inRoom && _hosting && !_playing;
     _leave.enabled = _connected && (_inRoom || _pendingRoom) && !_playing;
     [_connect setTitle:_connected ? @"Disconnect" : @"Connect" forState:UIControlStateNormal];
@@ -573,11 +719,17 @@ std::string traversalAddress()
     }
     if (_connected)
     {
+        _kailleraGeneration.fetch_add(1);
+        _kailleraRoomGeneration.fetch_add(1);
         kaillera_disconnect(nullptr);
         kaillera_core_cleanup();
         n02::resetStateMachine();
         _connected = _inRoom = _pendingRoom = _hosting = false;
         _rooms.clear();
+        _roomPlayers.clear();
+        [_roomMessages removeAllObjects];
+        [_roomList dismissViewControllerAnimated:YES completion:nil];
+        [_roomView dismissViewControllerAnimated:YES completion:nil];
         _status.text = @"Disconnected.";
         [self updateControls];
         return;
@@ -595,6 +747,7 @@ std::string traversalAddress()
         return;
     }
 
+    _kailleraGeneration.fetch_add(1);
     _connecting = true;
     _rooms.clear();
     _status.text = @"Connecting to Kaillera…";
@@ -799,6 +952,9 @@ std::string traversalAddress()
     }
     if (!_host.enabled || _gameName.empty() || _gameName.size() > 127)
         return;
+    _roomPlayers.clear();
+    [_roomMessages removeAllObjects];
+    _kailleraRoomGeneration.fetch_add(1);
     _hosting = _pendingRoom = true;
     kaillera_create_game(_gameName.data());
     _status.text = @"Creating room…";
@@ -809,36 +965,95 @@ std::string traversalAddress()
 {
     if (_networkMode.selectedSegmentIndex == 2) { [self joinRollbackRoom:sender]; return; }
     if (_networkMode.selectedSegmentIndex == 1) { [self beginDirect:NO]; return; }
-    UIAlertController* picker = [UIAlertController alertControllerWithTitle:@"Interpreter rooms"
-        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    if (_inRoom) { [self showKailleraRoom]; return; }
+    if (!_join.enabled) return;
+    __weak MobileController* weakSelf = self;
+    KailleraRoomListController* list = [[KailleraRoomListController alloc] initWithSelection:^(unsigned int roomID) {
+        MobileController* controller = weakSelf;
+        if (!controller || controller->_networkMode.selectedSegmentIndex != 0 || !controller->_connected ||
+            controller->_inRoom || controller->_pendingRoom || controller->_playing || controller->_importing || controller->_rom.empty()) return;
+        auto current = controller->_rooms.find(roomID);
+        if (current == controller->_rooms.end() || roomCompatibility(current->second, controller->_gameName,
+            CoreGetKailleraServerAppName()) != KailleraRoomCompatibility::Compatible)
+        {
+            controller->_status.text = @"That room changed or closed. Open Rooms again.";
+            return;
+        }
+        controller->_roomPlayers.clear();
+        [controller->_roomMessages removeAllObjects];
+        controller->_kailleraRoomGeneration.fetch_add(1);
+        controller->_hosting = false;
+        controller->_pendingRoom = true;
+        kaillera_join_game(roomID, controller->_gameName.c_str());
+        controller->_status.text = @"Joining room…";
+        [controller updateControls];
+    }];
+    _roomList = list;
+    [self refreshKailleraRooms];
+    UINavigationController* navigation = [[UINavigationController alloc] initWithRootViewController:list];
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+
+- (void)refreshKailleraRooms
+{
+    KailleraRoomListController* list = _roomList;
+    if (!list) return;
+    NSMutableArray<NSDictionary*>* entries = [NSMutableArray arrayWithCapacity:_rooms.size()];
     const std::string app = CoreGetKailleraServerAppName();
-    NSUInteger count = 0;
     for (const auto& entry : _rooms)
     {
-        const unsigned int roomID = entry.first;
-        const Room& room = entry.second;
-        if (room.name != _gameName || room.emulator != app)
-            continue;
-        [picker addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ (#%u)", display(room.name), roomID]
-            style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
-                auto current = self->_rooms.find(roomID);
-                if (current == self->_rooms.end() || current->second.name != self->_gameName ||
-                    current->second.emulator != app || !self->_join.enabled)
-                    return;
-                self->_pendingRoom = true;
-                kaillera_join_game(roomID, self->_gameName.c_str());
-                self->_status.text = @"Joining room…";
-                [self updateControls];
-            }]];
-        if (++count == 25)
-            break;
+        const auto& room = entry.second;
+        const auto compatibility = roomCompatibility(room, _rom.empty() ? std::string_view{} : std::string_view(_gameName), app);
+        NSString* reason = @"Room availability is unknown.";
+        switch (compatibility)
+        {
+            case KailleraRoomCompatibility::NoROM: reason = @"Open a ROM to compare the game name."; break;
+            case KailleraRoomCompatibility::DifferentBuild: reason = @"Requires the same RMG-K build and Apple crossplay mode."; break;
+            case KailleraRoomCompatibility::DifferentROM: reason = @"The game name differs. Open the host's ROM."; break;
+            case KailleraRoomCompatibility::Compatible: reason = @"Matching game name and build. Use identical ROM files; the server decides availability."; break;
+        }
+        NSString* status = room.status == 0 ? @"Waiting" : (room.status == 1 || room.status == 2 ? @"Playing" : @"Unknown status");
+        NSString* owner = room.owner.empty() ? @"Unknown host" : display(room.owner);
+        NSString* players = room.players.empty() ? @"? players" : display(room.players);
+        NSString* detail = [NSString stringWithFormat:@"%@ · %@ · %@\n%@\n%@", owner, players, status, display(room.emulator), reason];
+        [entries addObject:@{ @"id": @(entry.first), @"name": display(room.name), @"detail": detail,
+            @"reason": reason, @"compatible": @(compatibility == KailleraRoomCompatibility::Compatible) }];
     }
-    if (count == 0)
-        picker.message = @"No rooms match this ROM and RMG-K version. Desktop peers must start with --kaillera-apple-crossplay.";
-    [picker addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
-    picker.popoverPresentationController.sourceView = sender;
-    picker.popoverPresentationController.sourceRect = sender.bounds;
-    [self presentViewController:picker animated:YES completion:nil];
+    [list updateRooms:entries];
+}
+
+- (void)refreshKailleraRoom
+{
+    KailleraRoomController* view = _roomView;
+    if (!view) return;
+    NSMutableArray<NSString*>* players = [NSMutableArray arrayWithCapacity:_roomPlayers.size()];
+    for (const auto& entry : _roomPlayers)
+        [players addObject:[NSString stringWithFormat:@"%@ · %d ms", display(entry.second.name), entry.second.ping]];
+    [view updatePlayers:players messages:_roomMessages host:_hosting && _inRoom && !_playing];
+}
+
+- (void)showKailleraRoom
+{
+    if (!_connected || !_inRoom || _playing || self.presentedViewController) return;
+    __weak MobileController* weakSelf = self;
+    KailleraRoomController* view = [[KailleraRoomController alloc] initWithSend:^(NSString* text) {
+        MobileController* controller = weakSelf;
+        if (!controller || !controller->_connected || !controller->_inRoom || controller->_playing) return;
+        NSData* data = [text dataUsingEncoding:NSUTF8StringEncoding];
+        std::string message(data.length ? static_cast<const char*>(data.bytes) : "", data.length);
+        if (validRoomChat(message)) kaillera_game_chat_send(message.data());
+    } start:^{
+        MobileController* controller = weakSelf;
+        if (controller && controller->_connected && controller->_inRoom && controller->_hosting && !controller->_playing)
+            [controller startRoom];
+    } leave:^{
+        MobileController* controller = weakSelf;
+        if (controller && controller->_connected && controller->_inRoom && !controller->_playing) [controller leaveRoom];
+    }];
+    _roomView = view;
+    [self refreshKailleraRoom];
+    UINavigationController* navigation = [[UINavigationController alloc] initWithRootViewController:view];
+    [self presentViewController:navigation animated:YES completion:nil];
 }
 
 - (void)startRoom
@@ -859,6 +1074,7 @@ std::string traversalAddress()
 {
     if (_networkMode.selectedSegmentIndex == 2) { [_lobby leaveRoom]; return; }
     if (_direct) { [self endDirect]; return; }
+    _kailleraRoomGeneration.fetch_add(1);
     kaillera_leave_game();
     [self setInRoom:NO];
 }
@@ -929,6 +1145,7 @@ std::string traversalAddress()
         _status.text = @"Could not start: the room must use the currently open ROM.";
         return;
     }
+    [_roomView dismissViewControllerAnimated:NO completion:nil];
     [self launchGame:player];
 }
 

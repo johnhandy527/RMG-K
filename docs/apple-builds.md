@@ -67,7 +67,13 @@ The script preserves the existing signature. Use Xcode Organizer to export an ar
 ## Play across Apple, Windows, and Linux
 
 1. Build each peer from the same revision. On Windows and Linux, launch RMG-K with `--kaillera-apple-crossplay`. Apple builds select the compatible mode automatically for Kaillera server rooms.
-2. Open the same ROM revision on every peer and connect to the same Kaillera server. Enter the server address, port, and nickname in the iOS app.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:368e40a8c18f16f64273e654c24a6f73e2e3dba28503c5d65213e4084bb04bc4 -->
+
+2. Open the same ROM revision on every peer and connect to the same Kaillera server. Enter the server address, port, and nickname in the iOS app. On iOS, **Rooms** shows all server rooms and explains game-name and build mismatches. Matching names do not verify ROM contents; use identical ROM files. After joining or hosting, open **Room** for the player list and room chat.
+
+<!-- /coderabbit-ai-generated:v1 -->
 3. Host a room on one peer. On the other peer, join the room labeled with the matching RMG-K version and `[Interpreter]`. Start the match.
 4. Check that each peer can control its own player, play through an active match, return to the room, and start again. Repeat with each platform hosting: iOS ↔ Windows, iOS ↔ Linux, macOS ↔ Windows, and macOS ↔ Linux.
 
