@@ -136,6 +136,14 @@ jobs:
           done
           cat "$data/Documents/bundle-probe.txt"
           grep -qx PASS "$data/Documents/bundle-probe.txt"
+          xcrun simctl terminate "$device" com.rmgk.emulator.ios || true
+          xcrun simctl launch "$device" com.rmgk.emulator.ios --probe-picker-compat
+          for attempt in {1..30}; do
+            [[ -f "$data/Documents/picker-probe.txt" ]] && break
+            sleep 1
+          done
+          cat "$data/Documents/picker-probe.txt"
+          grep -qx PASS "$data/Documents/picker-probe.txt"
           port_file="$RUNNER_TEMP/rmgk-lobby-probe-port"
           python3 Tests/lobby_probe_server.py "$port_file" > "$RUNNER_TEMP/rmgk-lobby-probe.log" 2>&1 &
           server_pid=$!

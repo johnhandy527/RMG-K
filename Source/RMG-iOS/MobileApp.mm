@@ -4,6 +4,7 @@
 
 #import "MobileLobby.hpp"
 #import "KailleraServers.hpp"
+#import "PickerCompatibility.hpp"
 #include "MobileVideo.hpp"
 #include "PeerTraversal.hpp"
 
@@ -107,6 +108,7 @@ std::string traversalAddress()
     UIButton* _connect;
     UIButton* _browseServers;
     UIButton* _choose;
+    UIButton* _pickerOptions;
     UIButton* _play;
     UIButton* _host;
     UIButton* _join;
@@ -133,6 +135,8 @@ std::string traversalAddress()
     bool _directPeerCompatible;
     bool _directReady;
     bool _initialized;
+    bool _importing;
+    bool _pickerAsCopy;
     bool _connecting;
     bool _connected;
     bool _pendingRoom;
@@ -196,6 +200,7 @@ std::string traversalAddress()
     _port.keyboardType = UIKeyboardTypeNumberPad;
     _nickname = [self field:@"Nickname" value:@"Player"];
     _choose = [self button:@"Open ROM" action:@selector(chooseROM)];
+    _pickerOptions = [self button:@"Picker fixes" action:@selector(pickerOptions:)];
     _play = [self button:@"Play offline" action:@selector(playOffline)];
     _connect = [self button:@"Connect" action:@selector(toggleConnection)];
     _browseServers = [self button:@"Servers" action:@selector(browseServers)];
@@ -206,7 +211,7 @@ std::string traversalAddress()
 
     UIStackView* address = [[UIStackView alloc] initWithArrangedSubviews:@[_server, _port, _browseServers]];
     address.spacing = 8;
-    UIStackView* actions = [[UIStackView alloc] initWithArrangedSubviews:@[_choose, _play, _connect]];
+    UIStackView* actions = [[UIStackView alloc] initWithArrangedSubviews:@[_choose, _pickerOptions, _play, _connect]];
     actions.distribution = UIStackViewDistributionFillEqually;
     UIStackView* roomActions = [[UIStackView alloc] initWithArrangedSubviews:@[_host, _join, _start, _leave]];
     roomActions.distribution = UIStackViewDistributionFillEqually;
@@ -261,6 +266,13 @@ std::string traversalAddress()
                 atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
     }
     NSArray<NSString*>* arguments = NSProcessInfo.processInfo.arguments;
+    if ([arguments containsObject:@"--probe-picker-compat"])
+    {
+        NSURL* documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        NSString* result = success && ProbeLegacyPickerCopy() ? @"PASS\n" : @"FAIL\n";
+        [result writeToURL:[documents URLByAppendingPathComponent:@"picker-probe.txt"]
+                atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
+    }
     NSUInteger index = [arguments indexOfObject:@"--probe-lobby"];
     if (success && index != NSNotFound && index + 1 < arguments.count)
     {
@@ -384,6 +396,15 @@ std::string traversalAddress()
     [_join setTitle:directMode ? @"Join code" : @"Join room" forState:UIControlStateNormal];
     [_start setTitle:directMode ? (_directReady ? @"Not ready" : @"Ready") : @"Start match" forState:UIControlStateNormal];
     [_leave setTitle:directMode ? @"Disconnect" : @"Leave room" forState:UIControlStateNormal];
+    _pickerOptions.enabled = _initialized && !_playing && !_connecting && !_inRoom && !_pendingRoom && !_importing;
+    if (_importing)
+    {
+        _networkMode.enabled = _choose.enabled = _play.enabled = _connect.enabled = NO;
+        _browseServers.enabled = NO;
+        _host.enabled = _join.enabled = _start.enabled = _leave.enabled = NO;
+        _server.enabled = _port.enabled = _nickname.enabled = NO;
+        return;
+    }
     if (lobbyMode)
     {
         _choose.enabled = _initialized && !_playing && !_connected && !_connecting;
@@ -433,10 +454,47 @@ std::string traversalAddress()
     [self presentViewController:navigation animated:YES completion:nil];
 }
 
+- (void)pickerOptions:(UIButton*)sender
+{
+    NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+    BOOL hostFix = [defaults boolForKey:@"RMGPickerHostFix"];
+    BOOL legacyFix = [defaults boolForKey:@"RMGLegacyPickerFix"];
+    UIAlertController* options = [UIAlertController alertControllerWithTitle:@"Picker fixes"
+        message:@"For apps running inside Strata or LiveContainer." preferredStyle:UIAlertControllerStyleActionSheet];
+    [options addAction:[UIAlertAction actionWithTitle:hostFix ? @"Fix File Picker: On" : @"Fix File Picker: Off"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            NSString* error = nil;
+            if (SetPickerHostFixEnabled(!hostFix, &error))
+                [defaults setBool:!hostFix forKey:@"RMGPickerHostFix"];
+            else self->_status.text = error ?: @"The host picker fix is unavailable.";
+        }]];
+    [options addAction:[UIAlertAction actionWithTitle:legacyFix ? @"Legacy Fix File Picker: On" : @"Legacy Fix File Picker: Off"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            [defaults setBool:!legacyFix forKey:@"RMGLegacyPickerFix"];
+        }]];
+    [options addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+    options.popoverPresentationController.sourceView = sender;
+    options.popoverPresentationController.sourceRect = sender.bounds;
+    [self presentViewController:options animated:YES completion:nil];
+}
+
 - (void)chooseROM
 {
+    NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+    NSString* error = nil;
+    if (!SetPickerHostFixEnabled([defaults boolForKey:@"RMGPickerHostFix"], &error))
+    {
+        _status.text = error ?: @"The host picker fix is unavailable.";
+        return;
+    }
+    _pickerAsCopy = [defaults boolForKey:@"RMGLegacyPickerFix"];
+    if (_pickerAsCopy && !PrepareLegacyPickerInbox(&error))
+    {
+        _status.text = error ?: @"Could not prepare the picker Inbox.";
+        return;
+    }
     UIDocumentPickerViewController* picker = [[UIDocumentPickerViewController alloc]
-        initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
+        initForOpeningContentTypes:@[UTTypeData] asCopy:_pickerAsCopy];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }
@@ -446,6 +504,32 @@ std::string traversalAddress()
     NSURL* url = URLs.firstObject;
     if (!url.isFileURL)
         return;
+    if (_pickerAsCopy)
+    {
+        _importing = true;
+        _status.text = @"Importing ROM…";
+        [self updateControls];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool
+            {
+                NSError* error = nil;
+                NSURL* directory = nil;
+                NSURL* copied = CopyPickedROMToDocuments(url, &directory, &error);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self->_importing = false;
+                    if (copied) [self acceptROM:copied importedDirectory:directory];
+                    else self->_status.text = error.localizedDescription ?: @"Could not import that ROM.";
+                    [self updateControls];
+                });
+            }
+        });
+        return;
+    }
+    [self acceptROM:url importedDirectory:nil];
+}
+
+- (void)acceptROM:(NSURL*)url importedDirectory:(NSURL*)directory
+{
     const bool scoped = [url startAccessingSecurityScopedResource];
     const std::filesystem::path candidate(url.fileSystemRepresentation);
     CoreRomType type;
@@ -455,6 +539,7 @@ std::string traversalAddress()
     {
         if (scoped)
             [url stopAccessingSecurityScopedResource];
+        if (directory) [NSFileManager.defaultManager removeItemAtURL:directory error:nullptr];
         _status.text = @"Could not open that N64 cartridge ROM.";
         return;
     }

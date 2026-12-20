@@ -20,7 +20,17 @@ Apple bundle metadata uses `VERSION`. Untagged builds still use their developmen
 
 The iOS app imports an N64 cartridge ROM through Files and uses a paired physical controller. Pair your controller before launching a game. The left stick controls the N64 stick, the right stick controls the C buttons, and either trigger acts as Z. The initial iOS build supports offline play and Kaillera server rooms. Direct connect codes, the GekkoNet lobby, desktop USB adapters, and on-screen game controls are outside this mobile build.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e5c461d68c51113ae09e99231a83324907e9b27f3c8f649b7f7e8436d2683fa0 -->
+
+## Strata file-picker compatibility
+
+In RMG-K, open **Picker fixes** to enable **Fix File Picker** or **Legacy Fix File Picker** when running in Strata or LiveContainer. The first uses a private iOS host-identity workaround and may stop working after an iOS update. The legacy option requests a copy and imports the chosen ROM into a new folder under Documents/Imported ROMs; previous imports are not overwritten. If either option reports that it is unavailable, enable the corresponding setting in Strata and retry. Both options are off by default.
+
 ## Build on Apple Silicon
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Select Xcode 26.4 or a compatible version. For macOS:
 
