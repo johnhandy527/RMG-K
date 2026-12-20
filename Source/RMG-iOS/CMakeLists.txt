@@ -154,6 +154,6 @@ add_dependencies(RMG-K-iOS RMG-Audio RMG-Input mupen64plus-video-GLideN64
 foreach(name libmupen64plus mupen64plus-rsp-hle mupen64plus-rsp-cxd4)
     add_custom_command(TARGET RMG-K-iOS POST_BUILD
         COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/EmbedFramework.sh"
-            "${${name}_BINARY}" "$<TARGET_BUNDLE_DIR:RMG-K-iOS>/Frameworks" "${name}"
+            "${${name}_BINARY}" "${name}"
         VERBATIM)
 endforeach()

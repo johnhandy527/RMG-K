@@ -2,8 +2,8 @@
 set -euo pipefail
 
 binary="$1"
-name="$3"
-framework="$2/$name.framework"
+name="$2"
+framework="${TARGET_BUILD_DIR:?}/${FRAMEWORKS_FOLDER_PATH:?}/$name.framework"
 mkdir -p "$framework"
 install -m 755 "$binary" "$framework/$name"
 cat > "$framework/Info.plist" <<PLIST
