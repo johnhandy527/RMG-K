@@ -14,8 +14,8 @@
 #include "NetworkModule.hpp"
 #include "NetplayModule.hpp"
 
-#include <quickjs.h>
-#include <quickjs-libc.h>
+#include <3rdParty/quickjs/quickjs.h>
+#include <3rdParty/quickjs/quickjs-libc.h>
 
 #include <iostream>
 #include <fstream>

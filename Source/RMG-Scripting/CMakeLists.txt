@@ -32,9 +32,5 @@ target_include_directories(RMG-Scripting PUBLIC
     ${CURL_INCLUDE_DIRS}
 )
 target_include_directories(RMG-Scripting PRIVATE
-    ${CMAKE_SOURCE_DIR}/Source/3rdParty/quickjs
-)
-
-target_include_directories(RMG-Scripting PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}
 )

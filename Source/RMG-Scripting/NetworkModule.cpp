@@ -11,7 +11,7 @@
 #include "ScriptEngine.hpp"
 #include "../RMG-Core/Emulation.hpp"
 
-#include <quickjs.h>
+#include <3rdParty/quickjs/quickjs.h>
 #include <curl/curl.h>
 
 #include <string>

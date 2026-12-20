@@ -15,7 +15,7 @@
 #include "../RMG-Core/m64p/Handle.hpp"
 #include "../RMG-Core/m64p/api/m64p_types.h"
 
-#include <quickjs.h>
+#include <3rdParty/quickjs/quickjs.h>
 
 #include <cstdio>
 #include <cstring>

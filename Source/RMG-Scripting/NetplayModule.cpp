@@ -11,7 +11,7 @@
 #include "../RMG-Core/Kaillera.hpp"
 #include "../RMG-Core/rmgk_gekko.hpp"
 
-#include <quickjs.h>
+#include <3rdParty/quickjs/quickjs.h>
 
 namespace RMGScript {
 
