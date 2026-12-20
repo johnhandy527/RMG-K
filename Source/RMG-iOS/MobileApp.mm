@@ -6,6 +6,8 @@
 #import "KailleraServers.hpp"
 #import "KailleraRoomViews.hpp"
 #import "PickerCompatibility.hpp"
+#import "MobileReplayViews.hpp"
+#include "MobileReplay.hpp"
 #include "MobileVideo.hpp"
 #include "PeerTraversal.hpp"
 #include "KailleraRooms.hpp"
@@ -100,11 +102,13 @@ std::string traversalAddress()
 - (void)refreshKailleraRoom;
 - (void)showKailleraRoom;
 - (void)probeKailleraRooms;
+- (void)probeReplays;
 @end
 
 @implementation MobileController
 {
     UIStackView* _menu;
+    UIScrollView* _menuScroll;
     UISegmentedControl* _networkMode;
     MobileLobby* _lobby;
     GameView* _game;
@@ -122,6 +126,9 @@ std::string traversalAddress()
     UIButton* _start;
     UIButton* _leave;
     UIButton* _stop;
+    UIButton* _replays;
+    UIButton* _recordReplays;
+    NSURL* _replaysDirectory;
     NSTimer* _timer;
     NSURL* _scopedROM;
     std::filesystem::path _rom;
@@ -141,6 +148,7 @@ std::string traversalAddress()
     bool _probeLobby;
     bool _probeLobbyRequested;
     bool _lobbyMatch;
+    bool _replayPlaying;
     bool _direct;
     bool _directPeer;
     bool _directModeKnown;
@@ -217,6 +225,9 @@ std::string traversalAddress()
     _nickname = [self field:@"Nickname" value:@"Player"];
     _choose = [self button:@"Open ROM" action:@selector(chooseROM)];
     _pickerOptions = [self button:@"Picker fixes" action:@selector(pickerOptions:)];
+    _replays = [self button:@"Replays" action:@selector(showReplays)];
+    _recordReplays = [self button:@"" action:@selector(toggleReplayRecording)];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ @"RMGRecordKailleraReplays": @YES }];
     _play = [self button:@"Play offline" action:@selector(playOffline)];
     _connect = [self button:@"Connect" action:@selector(toggleConnection)];
     _browseServers = [self button:@"Servers" action:@selector(browseServers)];
@@ -229,19 +240,30 @@ std::string traversalAddress()
     address.spacing = 8;
     UIStackView* actions = [[UIStackView alloc] initWithArrangedSubviews:@[_choose, _pickerOptions, _play, _connect]];
     actions.distribution = UIStackViewDistributionFillEqually;
+    UIStackView* replayActions = [[UIStackView alloc] initWithArrangedSubviews:@[_recordReplays, _replays]];
+    replayActions.distribution = UIStackViewDistributionFillEqually;
     UIStackView* roomActions = [[UIStackView alloc] initWithArrangedSubviews:@[_host, _join, _start, _leave]];
     roomActions.distribution = UIStackViewDistributionFillEqually;
-    _menu = [[UIStackView alloc] initWithArrangedSubviews:@[_status, _networkMode, address, _nickname, actions, roomActions]];
+    _menu = [[UIStackView alloc] initWithArrangedSubviews:@[_status, _networkMode, address, _nickname, actions, roomActions, replayActions]];
     _menu.axis = UILayoutConstraintAxisVertical;
     _menu.spacing = 8;
     _menu.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:_menu];
+    _menuScroll = [[UIScrollView alloc] init];
+    _menuScroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [_menuScroll addSubview:_menu];
+    [self.view addSubview:_menuScroll];
 
     UILayoutGuide* safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [_menu.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-        [_menu.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-        [_menu.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
+        [_menuScroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [_menuScroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [_menuScroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [_menuScroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [_menu.leadingAnchor constraintEqualToAnchor:_menuScroll.contentLayoutGuide.leadingAnchor constant:16],
+        [_menu.trailingAnchor constraintEqualToAnchor:_menuScroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [_menu.topAnchor constraintEqualToAnchor:_menuScroll.contentLayoutGuide.topAnchor constant:12],
+        [_menu.bottomAnchor constraintEqualToAnchor:_menuScroll.contentLayoutGuide.bottomAnchor constant:-12],
+        [_menu.widthAnchor constraintEqualToAnchor:_menuScroll.frameLayoutGuide.widthAnchor constant:-32],
         [_stop.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8],
         [_stop.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8]
     ]];
@@ -259,6 +281,18 @@ std::string traversalAddress()
     }
     SDL_AddGamepadMappingsFromFile((CoreGetSharedDataDirectory() / "gamecontrollerdb.txt").c_str());
     n02::activateMode(1);
+    NSURL* documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    _replaysDirectory = [documents URLByAppendingPathComponent:@"Replays" isDirectory:YES];
+    NSError* replayError = nil;
+    if (!documents || ![NSFileManager.defaultManager createDirectoryAtURL:_replaysDirectory
+        withIntermediateDirectories:YES attributes:nil error:&replayError])
+    {
+        _replaysDirectory = nil;
+    }
+    else
+    {
+        n02::setRecordsDirectory(_replaysDirectory.fileSystemRepresentation);
+    }
     CoreSettingsSetValue("Video-GLideN64", "ThreadedVideo", false);
     [self installKailleraCallbacks];
     [self finishInitialization:YES message:@""];
@@ -290,6 +324,7 @@ std::string traversalAddress()
                 atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
     }
     if (success && [arguments containsObject:@"--probe-kaillera-rooms"]) [self probeKailleraRooms];
+    if (success && [arguments containsObject:@"--probe-replays"]) [self probeReplays];
     NSUInteger index = [arguments indexOfObject:@"--probe-lobby"];
     if (success && index != NSNotFound && index + 1 < arguments.count)
     {
@@ -542,6 +577,11 @@ std::string traversalAddress()
     [_start setTitle:directMode ? (_directReady ? @"Not ready" : @"Ready") : @"Start match" forState:UIControlStateNormal];
     [_leave setTitle:directMode ? @"Disconnect" : @"Leave room" forState:UIControlStateNormal];
     _pickerOptions.enabled = _initialized && !_playing && !_connecting && !_inRoom && !_pendingRoom && !_importing;
+    const bool replayAvailable = _initialized && _replaysDirectory && !_playing && !_connected && !_connecting && !_importing;
+    _replays.enabled = replayAvailable;
+    _recordReplays.enabled = replayAvailable;
+    BOOL recording = [NSUserDefaults.standardUserDefaults boolForKey:@"RMGRecordKailleraReplays"];
+    [_recordReplays setTitle:recording ? @"Record rooms: On" : @"Record rooms: Off" forState:UIControlStateNormal];
     if (_importing)
     {
         _networkMode.enabled = _choose.enabled = _play.enabled = _connect.enabled = NO;
@@ -582,6 +622,120 @@ std::string traversalAddress()
     _start.enabled = _connected && _inRoom && _hosting && !_playing;
     _leave.enabled = _connected && (_inRoom || _pendingRoom) && !_playing;
     [_connect setTitle:_connected ? @"Disconnect" : @"Connect" forState:UIControlStateNormal];
+}
+
+- (void)probeReplays
+{
+    NSURL* probeDirectory = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"replay-probe"] isDirectory:YES];
+    NSFileManager* files = NSFileManager.defaultManager;
+    [files removeItemAtURL:probeDirectory error:nil];
+    BOOL ok = _replaysDirectory && [files createDirectoryAtURL:probeDirectory withIntermediateDirectories:YES attributes:nil error:nil];
+    const bool previous = n02_kaillera_recording_enabled;
+    n02_kaillera_recording_enabled = true;
+    n02::setRecordsDirectory(probeDirectory.fileSystemRepresentation);
+    n02::recordingSetPlayerName(0, "Probe");
+    const std::string app = CoreGetKailleraServerAppName();
+    n02::recordingOpen(app.c_str(), "Replay Probe", 1, 1);
+    const unsigned char input[4] = {1, 2, 3, 4};
+    for (int i = 0; i < 4; ++i) n02::recordingWriteInputs(input, sizeof(input));
+    n02::recordingClose();
+    MobileReplayListController* list = [[MobileReplayListController alloc] initWithDirectory:probeDirectory selection:^(NSURL*) {}];
+    [list loadViewIfNeeded];
+    NSArray<NSURL*>* entries = [files contentsOfDirectoryAtURL:probeDirectory includingPropertiesForKeys:nil options:0 error:nil];
+    MobileReplayInfo info;
+    ok = ok && entries.count == 1 && [list tableView:list.tableView numberOfRowsInSection:0] == 1 &&
+        readMobileReplayInfo(entries.firstObject.fileSystemRepresentation, info) && info.game == "Replay Probe" && info.emulator == app;
+    const bool playbackMode = ok && n02::activateMode(2);
+    if (playbackMode) ok = n02::playbackLoad(entries.firstObject.fileSystemRepresentation) &&
+        n02::playbackGetTotalFrames() == 4;
+    else ok = NO;
+    if (playbackMode) n02::endGame();
+    n02::resetStateMachine();
+    n02::activateMode(1);
+    n02_kaillera_recording_enabled = previous;
+    if (_replaysDirectory) n02::setRecordsDirectory(_replaysDirectory.fileSystemRepresentation);
+    [files removeItemAtURL:probeDirectory error:nil];
+    NSURL* documents = [files URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    [(ok ? @"PASS\n" : @"FAIL\n") writeToURL:[documents URLByAppendingPathComponent:@"replays-probe.txt"]
+        atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (void)toggleReplayRecording
+{
+    if (!_recordReplays.enabled) return;
+    NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+    BOOL enabled = [defaults boolForKey:@"RMGRecordKailleraReplays"];
+    [defaults setBool:!enabled forKey:@"RMGRecordKailleraReplays"];
+    [self updateControls];
+}
+
+- (void)showReplays
+{
+    if (!_replays.enabled) return;
+    __weak MobileController* weakSelf = self;
+    MobileReplayListController* list = [[MobileReplayListController alloc] initWithDirectory:_replaysDirectory
+        selection:^(NSURL* url) { [weakSelf chooseReplay:url]; }];
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:list] animated:YES completion:nil];
+}
+
+- (void)chooseReplay:(NSURL*)url
+{
+    if (!_replays.enabled) return;
+    MobileReplayInfo replay;
+    if (!readMobileReplayInfo(url.fileSystemRepresentation, replay))
+    {
+        _status.text = @"This replay is invalid or too large.";
+        return;
+    }
+    if (_rom.empty() || replay.game != _gameName)
+    {
+        _status.text = @"Open the same ROM used for this replay first.";
+        return;
+    }
+    if (replay.emulator != CoreGetKailleraServerAppName())
+    {
+        UIAlertController* warning = [UIAlertController alertControllerWithTitle:@"Different replay build"
+            message:@"This replay was recorded with a different build or CPU mode. It may not play correctly."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [warning addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        __weak MobileController* weakSelf = self;
+        [warning addAction:[UIAlertAction actionWithTitle:@"Play" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            [weakSelf beginReplay:url];
+        }]];
+        [self presentViewController:warning animated:YES completion:nil];
+        return;
+    }
+    [self beginReplay:url];
+}
+
+- (void)beginReplay:(NSURL*)url
+{
+    if (!_replays.enabled || !_active) return;
+    n02::resetStateMachine();
+    if (!n02::activateMode(2) || !n02::playbackLoad(url.fileSystemRepresentation))
+    {
+        n02::activateMode(1);
+        _status.text = @"Could not load this replay.";
+        return;
+    }
+    if (n02::playbackGetTotalFrames() == 0)
+    {
+        n02::endGame();
+        n02::resetStateMachine();
+        n02::activateMode(1);
+        _status.text = @"This replay has no input frames.";
+        return;
+    }
+    _replayPlaying = true;
+    n02::processStateMachineStep();
+    if (!_playing && _replayPlaying)
+    {
+        CoreEndKailleraGame();
+        n02::resetStateMachine();
+        n02::activateMode(1);
+        _replayPlaying = false;
+        _status.text = @"Could not start this replay.";
+    }
 }
 
 - (void)browseServers
@@ -747,6 +901,8 @@ std::string traversalAddress()
         return;
     }
 
+    n02_kaillera_recording_enabled = _replaysDirectory &&
+        [NSUserDefaults.standardUserDefaults boolForKey:@"RMGRecordKailleraReplays"];
     _kailleraGeneration.fetch_add(1);
     _connecting = true;
     _rooms.clear();
@@ -803,6 +959,7 @@ std::string traversalAddress()
             std::string user = nickname;
             std::string selectedGame = hosting ? game : std::string{};
             n02::resetStateMachine();
+            n02_kaillera_recording_enabled = false;
             n02::activateMode(0);
             if (!p2p_core_initialize(hosting, 0, app.data(), selectedGame.data(), user.data()))
             {
@@ -1161,7 +1318,7 @@ std::string traversalAddress()
 
     _playing = true;
     _stopRequested = false;
-    _menu.hidden = YES;
+    _menuScroll.hidden = YES;
     _game.hidden = NO;
     _stop.hidden = NO;
     [self.view endEditing:YES];
@@ -1196,10 +1353,15 @@ std::string traversalAddress()
         CoreEndKailleraGame();
         n02::resetStateMachine();
     }
+    if (_replayPlaying)
+    {
+        _replayPlaying = false;
+        n02::activateMode(1);
+    }
     _playing = _stopRequested = false;
     if (_direct) _directReady = false;
     _stop.hidden = _game.hidden = YES;
-    _menu.hidden = NO;
+    _menuScroll.hidden = NO;
     _status.text = error ?: @"Game ended.";
     [self updateControls];
     if (!_active && _direct) [self endDirect];

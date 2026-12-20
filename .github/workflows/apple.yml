@@ -94,6 +94,11 @@ jobs:
         run: |
           c++ -std=c++20 -Wall -Wextra -Werror Tests/KailleraRooms.cpp Source/RMG-iOS/KailleraRooms.cpp -o "$RUNNER_TEMP/kaillera-rooms-test"
           "$RUNNER_TEMP/kaillera-rooms-test"
+      - name: Check replay metadata
+        if: matrix.sdk == 'iphoneos'
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror Tests/MobileReplay.cpp Source/RMG-iOS/MobileReplay.cpp -o "$RUNNER_TEMP/mobile-replay-test"
+          "$RUNNER_TEMP/mobile-replay-test"
       - name: Build iOS app with Xcode
         run: |
           xcodebuild -version
@@ -157,6 +162,14 @@ jobs:
           done
           cat "$data/Documents/kaillera-rooms-probe.txt"
           grep -qx PASS "$data/Documents/kaillera-rooms-probe.txt"
+          xcrun simctl terminate "$device" com.rmgk.emulator.ios || true
+          xcrun simctl launch "$device" com.rmgk.emulator.ios --probe-replays
+          for attempt in {1..30}; do
+            [[ -f "$data/Documents/replays-probe.txt" ]] && break
+            sleep 1
+          done
+          cat "$data/Documents/replays-probe.txt"
+          grep -qx PASS "$data/Documents/replays-probe.txt"
           port_file="$RUNNER_TEMP/rmgk-lobby-probe-port"
           python3 Tests/lobby_probe_server.py "$port_file" > "$RUNNER_TEMP/rmgk-lobby-probe.log" 2>&1 &
           server_pid=$!
