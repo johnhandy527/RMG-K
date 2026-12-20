@@ -11,8 +11,12 @@
 #include <RMG-Core/Error.hpp>
 #include <RMG-Core/Kaillera.hpp>
 #include <RMG-Core/Plugins.hpp>
+#define CORE_INTERNAL
 #include <RMG-Core/Settings.hpp>
+#undef CORE_INTERNAL
+#define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <kcore/kaillera_core.h>
 #include <n02_client.h>
 
@@ -369,8 +373,10 @@ std::string bytes(NSString* value)
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     const std::string app = CoreGetKailleraServerAppName();
     NSUInteger count = 0;
-    for (const auto& [roomID, room] : _rooms)
+    for (const auto& entry : _rooms)
     {
+        const unsigned int roomID = entry.first;
+        const Room& room = entry.second;
         if (room.name != _gameName || room.emulator != app)
             continue;
         [picker addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ (#%u)", display(room.name), roomID]
