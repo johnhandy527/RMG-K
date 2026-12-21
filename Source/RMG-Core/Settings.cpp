@@ -366,6 +366,9 @@ static l_Setting get_setting(SettingsID settingId)
     case SettingsID::Kaillera_ExportLabelPorts:
         setting = {SETTING_SECTION_KAILLERA, "ExportLabelPorts", true};
         break;
+    case SettingsID::Kaillera_SupraConnectionPreset:
+        setting = {SETTING_SECTION_KAILLERA, "SupraConnectionPreset", 0};
+        break;
     case SettingsID::Kaillera_ExportShowChat:
         setting = {SETTING_SECTION_KAILLERA, "ExportShowChat", false};
         break;

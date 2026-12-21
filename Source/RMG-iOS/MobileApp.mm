@@ -27,6 +27,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <kcore/kaillera_core.h>
+#include <kcore/kaillera_compatibility.h>
 #include <core/p2p_core.h>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -118,6 +119,8 @@ std::string traversalAddress()
     UITextField* _nickname;
     UIButton* _connect;
     UIButton* _browseServers;
+    UIButton* _kailleraPresetButton;
+    int _kailleraPreset;
     UIButton* _choose;
     UIButton* _pickerOptions;
     UIButton* _play;
@@ -231,6 +234,12 @@ std::string traversalAddress()
     _play = [self button:@"Play offline" action:@selector(playOffline)];
     _connect = [self button:@"Connect" action:@selector(toggleConnection)];
     _browseServers = [self button:@"Servers" action:@selector(browseServers)];
+    _kailleraPreset = kailleraNormalizePreset(static_cast<int>(
+        [NSUserDefaults.standardUserDefaults integerForKey:@"RMGKailleraConnectionPreset"]));
+    _kailleraPresetButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _kailleraPresetButton.accessibilityLabel = @"Kaillera compatibility";
+    _kailleraPresetButton.showsMenuAsPrimaryAction = YES;
+    [self updateKailleraPresetMenu];
     _host = [self button:@"Host room" action:@selector(hostRoom)];
     _join = [self button:@"Join room" action:@selector(joinRoom:)];
     _start = [self button:@"Start match" action:@selector(startRoom)];
@@ -244,7 +253,7 @@ std::string traversalAddress()
     replayActions.distribution = UIStackViewDistributionFillEqually;
     UIStackView* roomActions = [[UIStackView alloc] initWithArrangedSubviews:@[_host, _join, _start, _leave]];
     roomActions.distribution = UIStackViewDistributionFillEqually;
-    _menu = [[UIStackView alloc] initWithArrangedSubviews:@[_status, _networkMode, address, _nickname, actions, roomActions, replayActions]];
+    _menu = [[UIStackView alloc] initWithArrangedSubviews:@[_status, _networkMode, address, _nickname, _kailleraPresetButton, actions, roomActions, replayActions]];
     _menu.axis = UILayoutConstraintAxisVertical;
     _menu.spacing = 8;
     _menu.translatesAutoresizingMaskIntoConstraints = NO;
@@ -562,6 +571,30 @@ std::string traversalAddress()
     [self updateControls];
 }
 
+- (void)updateKailleraPresetMenu
+{
+    NSString* selected = @(kailleraConnectionPresets[_kailleraPreset]);
+    [_kailleraPresetButton setTitle:selected forState:UIControlStateNormal];
+    _kailleraPresetButton.accessibilityValue = selected;
+    NSMutableArray<UIAction*>* actions = [NSMutableArray array];
+    __weak MobileController* weakSelf = self;
+    for (int preset = 0; preset < static_cast<int>(kailleraConnectionPresets.size()); ++preset)
+    {
+        UIAction* action = [UIAction actionWithTitle:@(kailleraConnectionPresets[preset]) image:nil identifier:nil
+            handler:^(UIAction*) {
+                MobileController* controller = weakSelf;
+                if (!controller || !controller->_kailleraPresetButton.enabled ||
+                    controller->_kailleraPresetButton.hidden) return;
+                controller->_kailleraPreset = preset;
+                [NSUserDefaults.standardUserDefaults setInteger:preset forKey:@"RMGKailleraConnectionPreset"];
+                [controller updateKailleraPresetMenu];
+            }];
+        action.state = preset == _kailleraPreset ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:action];
+    }
+    _kailleraPresetButton.menu = [UIMenu menuWithTitle:@"Kaillera compatibility" children:actions];
+}
+
 - (void)updateControls
 {
     const bool directMode = _networkMode.selectedSegmentIndex == 1;
@@ -570,6 +603,8 @@ std::string traversalAddress()
     _server.placeholder = directMode ? @"Connect code" : (lobbyMode ? @"Lobby URL (optional)" : @"Kaillera server address");
     _port.hidden = directMode || lobbyMode;
     _browseServers.hidden = directMode || lobbyMode;
+    _kailleraPresetButton.hidden = directMode || lobbyMode;
+    _kailleraPresetButton.enabled = _initialized && !_connected && !_connecting && !_playing && !_importing;
     _browseServers.enabled = _initialized && !_connected && !_connecting && !_playing;
     _connect.hidden = directMode;
     [_host setTitle:directMode ? (_direct && _hosting ? @"Copy code" : @"Host code") : @"Host room" forState:UIControlStateNormal];
@@ -907,6 +942,7 @@ std::string traversalAddress()
     _connecting = true;
     _rooms.clear();
     _status.text = @"Connecting to Kaillera…";
+    const char connectionType = kailleraConnectionType(_kailleraPreset);
     [self updateControls];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool
@@ -914,7 +950,7 @@ std::string traversalAddress()
             std::string app = CoreGetKailleraServerAppName();
             std::string host = address;
             std::string user = nickname;
-            const bool success = kaillera_core_initialize(0, app.data(), user.data(), 1) &&
+            const bool success = kaillera_core_initialize(0, app.data(), user.data(), connectionType) &&
                 kaillera_core_connect(host.data(), port) && kaillera_core_finish_login(5000);
             NSString* message = display(kaillera_core_get_last_error());
             if (!success)
@@ -1126,29 +1162,57 @@ std::string traversalAddress()
     if (!_join.enabled) return;
     __weak MobileController* weakSelf = self;
     KailleraRoomListController* list = [[KailleraRoomListController alloc] initWithSelection:^(unsigned int roomID) {
-        MobileController* controller = weakSelf;
-        if (!controller || controller->_networkMode.selectedSegmentIndex != 0 || !controller->_connected ||
-            controller->_inRoom || controller->_pendingRoom || controller->_playing || controller->_importing || controller->_rom.empty()) return;
-        auto current = controller->_rooms.find(roomID);
-        if (current == controller->_rooms.end() || roomCompatibility(current->second, controller->_gameName,
-            CoreGetKailleraServerAppName()) != KailleraRoomCompatibility::Compatible)
-        {
-            controller->_status.text = @"That room changed or closed. Open Rooms again.";
-            return;
-        }
-        controller->_roomPlayers.clear();
-        [controller->_roomMessages removeAllObjects];
-        controller->_kailleraRoomGeneration.fetch_add(1);
-        controller->_hosting = false;
-        controller->_pendingRoom = true;
-        kaillera_join_game(roomID, controller->_gameName.c_str());
-        controller->_status.text = @"Joining room…";
-        [controller updateControls];
+        [weakSelf joinKailleraRoom:roomID confirmedEmulator:nil];
     }];
     _roomList = list;
     [self refreshKailleraRooms];
     UINavigationController* navigation = [[UINavigationController alloc] initWithRootViewController:list];
     [self presentViewController:navigation animated:YES completion:nil];
+}
+
+- (void)joinKailleraRoom:(unsigned int)roomID confirmedEmulator:(NSString*)confirmedEmulator
+{
+    if (_networkMode.selectedSegmentIndex != 0 || !_connected || _inRoom || _pendingRoom ||
+        _playing || _importing || _rom.empty()) return;
+
+    const auto current = _rooms.find(roomID);
+    const auto compatibility = current == _rooms.end() ? KailleraRoomCompatibility::DifferentBuild :
+        roomCompatibility(current->second, _gameName, CoreGetKailleraServerAppName(), _kailleraPreset);
+    if (compatibility == KailleraRoomCompatibility::ConfirmExternal && !confirmedEmulator)
+    {
+        NSString* emulator = display(current->second.emulator);
+        UIAlertController* warning = [UIAlertController alertControllerWithTitle:@"Different emulator"
+            message:[NSString stringWithFormat:@"The host uses %@. Use the same ROM and connection type. "
+                @"The server may refuse to start, and the match may desync.", emulator]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [warning addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        __weak MobileController* weakSelf = self;
+        const auto generation = _kailleraGeneration.load();
+        [warning addAction:[UIAlertAction actionWithTitle:@"Try joining" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            MobileController* controller = weakSelf;
+            if (controller && controller->_kailleraGeneration.load() == generation)
+                [controller joinKailleraRoom:roomID confirmedEmulator:emulator];
+        }]];
+        [self presentViewController:warning animated:YES completion:nil];
+        return;
+    }
+
+    const bool join = confirmedEmulator ?
+        compatibility == KailleraRoomCompatibility::ConfirmExternal && bytes(confirmedEmulator) == current->second.emulator :
+        compatibility == KailleraRoomCompatibility::Compatible;
+    if (!join)
+    {
+        _status.text = @"That room changed or closed. Open Rooms again.";
+        return;
+    }
+    _roomPlayers.clear();
+    [_roomMessages removeAllObjects];
+    _kailleraRoomGeneration.fetch_add(1);
+    _hosting = false;
+    _pendingRoom = true;
+    kaillera_join_game(roomID, _gameName.c_str());
+    _status.text = @"Joining room…";
+    [self updateControls];
 }
 
 - (void)refreshKailleraRooms
@@ -1160,13 +1224,14 @@ std::string traversalAddress()
     for (const auto& entry : _rooms)
     {
         const auto& room = entry.second;
-        const auto compatibility = roomCompatibility(room, _rom.empty() ? std::string_view{} : std::string_view(_gameName), app);
+        const auto compatibility = roomCompatibility(room, _rom.empty() ? std::string_view{} : std::string_view(_gameName), app, _kailleraPreset);
         NSString* reason = @"Room availability is unknown.";
         switch (compatibility)
         {
             case KailleraRoomCompatibility::NoROM: reason = @"Open a ROM to compare the game name."; break;
             case KailleraRoomCompatibility::DifferentBuild: reason = @"Requires the same RMG-K build and Apple crossplay mode."; break;
             case KailleraRoomCompatibility::DifferentROM: reason = @"The game name differs. Open the host's ROM."; break;
+            case KailleraRoomCompatibility::ConfirmExternal: reason = @"Same game name. Confirm before trying a different emulator."; break;
             case KailleraRoomCompatibility::Compatible: reason = @"Matching game name and build. Use identical ROM files; the server decides availability."; break;
         }
         NSString* status = room.status == 0 ? @"Waiting" : (room.status == 1 || room.status == 2 ? @"Playing" : @"Unknown status");
@@ -1174,7 +1239,8 @@ std::string traversalAddress()
         NSString* players = room.players.empty() ? @"? players" : display(room.players);
         NSString* detail = [NSString stringWithFormat:@"%@ · %@ · %@\n%@\n%@", owner, players, status, display(room.emulator), reason];
         [entries addObject:@{ @"id": @(entry.first), @"name": display(room.name), @"detail": detail,
-            @"reason": reason, @"compatible": @(compatibility == KailleraRoomCompatibility::Compatible) }];
+            @"reason": reason, @"compatible": @(compatibility == KailleraRoomCompatibility::Compatible ||
+                compatibility == KailleraRoomCompatibility::ConfirmExternal) }];
     }
     [list updateRooms:entries];
 }

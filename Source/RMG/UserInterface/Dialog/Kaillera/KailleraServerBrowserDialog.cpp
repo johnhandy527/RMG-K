@@ -21,6 +21,7 @@
 #include <RMG-Core/Settings.hpp>
 
 #include "n02_client.h"
+#include "kcore/kaillera_compatibility.h"
 #include "kailleraclient.h"
 #include "kcore/kaillera_core.h"
 #include "stats.h"
@@ -515,8 +516,9 @@ static QString buildBrowserStyleSheet()
         QToolButton#KailleraSecondarySplitMenu::menu-indicator { image: none; width: 0px; }
     )"));
 }
-KailleraServerBrowserDialog::KailleraServerBrowserDialog(const QString& serverName, QWidget* parent)
+KailleraServerBrowserDialog::KailleraServerBrowserDialog(const QString& serverName, int connectionPreset, QWidget* parent)
     : QDialog(parent, Qt::Window)
+    , m_connectionPreset(connectionPreset)
     , m_serverName(serverName)
 {
     setWindowIcon(QIcon(":Resource/Kaillera.svg"));
@@ -1893,20 +1895,20 @@ bool KailleraServerBrowserDialog::tryJoinGameFromTable(QTableWidget* table, int 
         return false;
     }
 
+    bool romFound = false;
     if (!gameName.startsWith("*") && infos.gameList)
     {
-        bool found = false;
         const char* p = infos.gameList;
         while (*p)
         {
             if (gameName == QString::fromUtf8(p))
             {
-                found = true;
+                romFound = true;
                 break;
             }
             p += strlen(p) + 1;
         }
-        if (!found)
+        if (!romFound)
         {
             QMessageBox::warning(this, "Join Game",
                 QString("The ROM '%1' is not in your list.").arg(gameName));
@@ -1920,13 +1922,32 @@ bool KailleraServerBrowserDialog::tryJoinGameFromTable(QTableWidget* table, int 
         const QString remoteEmu = emuItem->text();
         const bool crossplay = CoreKailleraAppleCrossplayEnabled();
         const QString localEmu = crossplay ? QString::fromStdString(CoreGetKailleraServerAppName()) : QString::fromUtf8(APP);
-        if (remoteEmu != localEmu && (crossplay || remoteEmu.endsWith(" [Interpreter]")))
+        if (remoteEmu != localEmu && romFound &&
+            kailleraCanConfirmExternalRoom(m_connectionPreset, remoteEmu.toStdString()))
+        {
+            if (QMessageBox::warning(this, tr("Different emulator"),
+                    tr("The host uses a different emulator. Use the same ROM and connection type. The server may refuse "
+                       "to start, and the match may desync. Try joining?"),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+                return false;
+
+            // The room list keeps receiving updates while the prompt is open.
+            const int currentRow = findRowByValue(table, 1, gameId);
+            if (!kaillera_is_connected() || currentRow < 0 || !table->item(currentRow, 0) ||
+                !table->item(currentRow, 2) || !table->item(currentRow, 4) ||
+                table->item(currentRow, 0)->text() != gameName ||
+                table->item(currentRow, 2)->text() != remoteEmu ||
+                table->item(currentRow, 4)->text() != "Waiting" ||
+                (leaveCurrentGame && !hasOpenSlot(table, currentRow)))
+                return false;
+        }
+        else if (remoteEmu != localEmu && (crossplay || remoteEmu.endsWith(" [Interpreter]")))
         {
             QMessageBox::warning(this, "Interpreter Room",
                 "Use the same RMG-K version and launch all desktop clients with --kaillera-apple-crossplay.");
             return false;
         }
-        if (remoteEmu != localEmu)
+        else if (remoteEmu != localEmu)
         {
             int ret = QMessageBox::warning(this, "Version Mismatch",
                 "Emulator/version mismatch and the game may desync.\nDo you want to continue?",

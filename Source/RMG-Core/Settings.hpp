@@ -589,6 +589,7 @@ enum class SettingsID
     Kaillera_ExportShowChat,
     GCAInput_TriggerModePromptShown,
     Input_AxisRange,
+    Kaillera_SupraConnectionPreset,
 
     Invalid
 };

@@ -30,12 +30,15 @@ class KailleraServerBrowserDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit KailleraServerBrowserDialog(const QString& serverName, QWidget* parent = nullptr);
+    explicit KailleraServerBrowserDialog(const QString& serverName, int connectionPreset, QWidget* parent = nullptr);
     ~KailleraServerBrowserDialog() override;
 
 protected:
     void reject() override;
     void changeEvent(QEvent* event) override;
+
+private:
+    const int m_connectionPreset;
 
 private slots:
     // Lobby mode handlers

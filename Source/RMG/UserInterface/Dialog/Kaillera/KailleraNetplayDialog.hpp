@@ -189,6 +189,7 @@ private:
     QLineEdit* m_usernameEdit = nullptr;
 
     // Frame delay (Server tab only)
+    QComboBox* m_connectionPreset = nullptr;
     QComboBox* m_frameDelayCombo = nullptr;
 
     // Network manager for master list fetching

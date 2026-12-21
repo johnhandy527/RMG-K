@@ -23,6 +23,7 @@
 #include <RMG-Core/Emulation.hpp>
 
 #include "n02_client.h"
+#include "kcore/kaillera_compatibility.h"
 #include "kailleraclient.h"
 #include "kcore/kaillera_core.h"
 #include "core/p2p_core.h"
@@ -1461,6 +1462,18 @@ QWidget* KailleraNetplayDialog::createServerTab()
 
     btnLayout->addWidget(m_btnWaitingGames);
     btnLayout->addStretch();
+    m_connectionPreset = new QComboBox(tab);
+    m_connectionPreset->setObjectName("KailleraInputCombo");
+    m_connectionPreset->setAccessibleName(tr("Kaillera compatibility"));
+    m_connectionPreset->setToolTip(tr("Match the host's connection type when playing with SupraClient users."));
+    configureLauncherComboMetrics(m_connectionPreset);
+    configureLauncherComboPopup(m_connectionPreset);
+    for (const char* name : kailleraConnectionPresets)
+        m_connectionPreset->addItem(QString::fromLatin1(name));
+    connect(m_connectionPreset, &QComboBox::currentIndexChanged, m_frameDelayCombo, [this](int preset) {
+        m_frameDelayCombo->setEnabled(kailleraConnectionType(preset) == 1);
+    });
+    btnLayout->addWidget(m_connectionPreset);
     btnLayout->addWidget(frameDelayLabel);
     btnLayout->addWidget(m_frameDelayCombo);
     btnLayout->addWidget(m_btnConnect);
@@ -1797,6 +1810,8 @@ void KailleraNetplayDialog::loadSettings()
     int frameDelay = CoreSettingsGetIntValue(SettingsID::Kaillera_FrameDelay);
     if (frameDelay < 0 || frameDelay > 9) frameDelay = 0;
     m_frameDelayCombo->setCurrentIndex(frameDelay);
+    m_connectionPreset->setCurrentIndex(kailleraNormalizePreset(
+        CoreSettingsGetIntValue(SettingsID::Kaillera_SupraConnectionPreset)));
 
     // Load active mode and select the corresponding tab
     int mode = CoreSettingsGetIntValue(SettingsID::Kaillera_ActiveMode);
@@ -1818,6 +1833,7 @@ void KailleraNetplayDialog::saveSettings()
                          m_usernameEdit->text().toStdString());
     CoreSettingsSetValue(SettingsID::Kaillera_FrameDelay,
                          m_frameDelayCombo->currentIndex());
+    CoreSettingsSetValue(SettingsID::Kaillera_SupraConnectionPreset, m_connectionPreset->currentIndex());
 
     // Tab order: 0=Server, 1=P2P
     // Mode order: 0=P2P, 1=Server
@@ -3683,8 +3699,10 @@ void KailleraNetplayDialog::onConnectServer()
         ipBytes = hostStr.toUtf8();
     }
 
-    // Set spoof ping from frame delay combo
-    int fdlyIndex = m_frameDelayCombo->currentIndex();
+    const int connectionPreset = m_connectionPreset->currentIndex();
+    const char connectionType = kailleraConnectionType(connectionPreset);
+    // The frame-delay presets are calibrated for LAN (one frame per packet).
+    const int fdlyIndex = connectionType == 1 ? m_frameDelayCombo->currentIndex() : 0;
     if (fdlyIndex > 0 && fdlyIndex <= 9)
     {
         kaillera_set_spoof_ping(fdlyIndex * 16 - 8);
@@ -3702,7 +3720,7 @@ void KailleraNetplayDialog::onConnectServer()
 
     // Initialize kaillera core for server mode
     std::string serverApp = CoreKailleraAppleCrossplayEnabled() ? CoreGetKailleraServerAppName() : APP;
-    if (kaillera_core_initialize(0, serverApp.data(), usernameBytes.data(), 1))
+    if (kaillera_core_initialize(0, serverApp.data(), usernameBytes.data(), connectionType))
     {
         const bool stateTimerWasRunning =
             (m_stateMachineTimer != nullptr && m_stateMachineTimer->isActive());
@@ -3753,7 +3771,7 @@ void KailleraNetplayDialog::onConnectServer()
         {
             // Construct the browser before finishing login so it receives the
             // initial LONGSUCC lobby population callbacks.
-            browser = std::make_unique<KailleraServerBrowserDialog>(entry.name, nullptr);
+            browser = std::make_unique<KailleraServerBrowserDialog>(entry.name, connectionPreset, nullptr);
 
             // Finish the login speed test before handing control back to the
             // Qt timer. The old Win32 client effectively kept polling here,
