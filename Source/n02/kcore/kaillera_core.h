@@ -40,6 +40,8 @@ void kaillera_set_spoof_ping(int spoof_ping_ms);  // Call before connect: 0=auto
 bool kaillera_core_connect(char * ip, int port = 27888);
 bool kaillera_core_finish_login(int timeout_ms);
 const char* kaillera_core_get_last_error();
+// Emulator identity advertised for the current Kaillera server connection.
+const char* kaillera_core_get_app_name();
 bool kaillera_disconnect(char * quitmsg);
 bool kaillera_core_cleanup();
 int kaillera_core_get_port();

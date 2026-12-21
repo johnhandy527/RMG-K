@@ -45,6 +45,7 @@ extern void p2p_EndGame();
 extern int kaillera_modify_play_values(void * values, int size);
 extern void kaillera_game_chat_send(char * text);
 extern void kaillera_end_game();
+extern const char* kaillera_core_get_app_name();
 extern unsigned short kaillera_get_user_id();
 extern bool kaillera_SelectServerDlgStep();
 extern bool p2p_SelectServerDlgStep();
@@ -547,7 +548,10 @@ static int gameCallbackWrapper(char *game, int player, int numplayers_arg) {
 
     if (active_mod.RecordingEnabled && active_mod.RecordingEnabled()) {
         n02_TRACE();
-        openRecordingFile(infos_copy.appName, game, player, numplayers_arg);
+        // The server may have advertised an Interpreter build even when the
+        // desktop frontend's generic Kaillera callback info does not.
+        const char* serverApp = active_mod_index == 1 ? kaillera_core_get_app_name() : nullptr;
+        openRecordingFile(serverApp ? serverApp : infos_copy.appName, game, player, numplayers_arg);
         n02_TRACE();
     }
 
@@ -753,9 +757,8 @@ static int streamBufferedFrames(const PlayBackBufferC& pb) {
     return buffered > 0 ? buffered : 0;
 }
 
-// Streaming: is a complete next record present at pb.pos? Guards against
-// consuming a record that has only partially arrived at the live edge.
-static bool streamRecordComplete(PlayBackBufferC& pb) {
+// Do not consume a partial input at the end of a file or at the live edge.
+static bool playbackRecordComplete(const PlayBackBufferC& pb) {
     const size_t n = pb.size();
     size_t p = pb.pos;
     if (p >= n) return false;
@@ -888,11 +891,7 @@ static int player_MPV(void* values, int size) {
             pb.streamBuffering = false;
         }
 
-        // File playback uses the historical "more than 10 bytes left" guard; a live
-        // stream instead checks whether the full next record has actually arrived.
-        bool canRead = pb.streaming ? streamRecordComplete(pb)
-                                    : (pb.pos + 10 < pb.size());
-        if (!canRead) {
+        if (!playbackRecordComplete(pb)) {
             // A complete indexed input implies that every record before it is also
             // complete. Reaching this branch in streaming mode therefore means the
             // stream ended or was reset while the waiter was waking.
@@ -1319,7 +1318,8 @@ int modifyPlayValues(void *values, int size, int capacity) {
         if (siz > 0)
             memcpy(values, scratch.data(), siz);
 
-        if (recording_file.is_open()) {
+        // Negative results end the session; they are not controller inputs.
+        if (siz >= 0 && recording_file.is_open()) {
             RecordingBuffer.put_char(0x12);
             RecordingBuffer.put_short(siz);
             RecordingBuffer.put_bytes((char*)values, siz);

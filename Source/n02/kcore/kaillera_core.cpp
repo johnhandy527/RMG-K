@@ -216,6 +216,10 @@ bool kaillera_core_initialize(int port, char * appname, char * username, char co
 	return true;
 }
 
+const char* kaillera_core_get_app_name() {
+    return kaillera_core_initialized ? KAILLERAC.APP : nullptr;
+}
+
 int kaillera_core_get_port(){
 	return KAILLERAC.PORT;
 }
