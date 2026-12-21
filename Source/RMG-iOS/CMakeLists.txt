@@ -129,11 +129,11 @@ set(resources
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/Data)
 set(ios_assets "${CMAKE_CURRENT_SOURCE_DIR}/Assets.xcassets")
 set_source_files_properties("${ios_assets}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-add_executable(RMG-K-iOS MACOSX_BUNDLE MobileApp.mm MobileVideo.mm MobileLobby.mm PickerCompatibility.mm MobileReplay.cpp MobileReplayViews.mm KailleraServers.mm KailleraDirectory.cpp KailleraRooms.cpp KailleraRoomViews.mm PeerTraversal.cpp LobbyManifest.cpp LobbySync.cpp ${resources} "${ios_assets}")
+add_executable(RMG-K-iOS MACOSX_BUNDLE MobileApp.mm MobileVideo.mm MobileLobby.mm PickerCompatibility.mm MobileReplay.cpp MobileReplayViews.mm MobileSpectate.cpp KailleraServers.mm KailleraDirectory.cpp KailleraRooms.cpp KailleraRoomViews.mm PeerTraversal.cpp LobbyManifest.cpp LobbySync.cpp ${resources} "${ios_assets}")
 target_compile_features(RMG-K-iOS PRIVATE cxx_std_20)
 target_compile_options(RMG-K-iOS PRIVATE -fobjc-arc)
 target_include_directories(RMG-K-iOS PRIVATE "${CMAKE_SOURCE_DIR}/Source")
-target_link_libraries(RMG-K-iOS PRIVATE RMG-Core SDL3::SDL3
+target_link_libraries(RMG-K-iOS PRIVATE RMG-Core SDL3::SDL3 ZLIB::ZLIB
     "-framework UIKit" "-framework UniformTypeIdentifiers" "-framework OpenGLES" "-framework QuartzCore")
 set_target_properties(RMG-K-iOS PROPERTIES
     OBJCXX_STANDARD 20

@@ -99,6 +99,11 @@ jobs:
         run: |
           c++ -std=c++20 -Wall -Wextra -Werror Tests/MobileReplay.cpp Source/RMG-iOS/MobileReplay.cpp -o "$RUNNER_TEMP/mobile-replay-test"
           "$RUNNER_TEMP/mobile-replay-test"
+      - name: Check live replay keyframes
+        if: matrix.sdk == 'iphoneos'
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror Tests/MobileSpectate.cpp Source/RMG-iOS/MobileSpectate.cpp -lz -o "$RUNNER_TEMP/mobile-spectate-test"
+          "$RUNNER_TEMP/mobile-spectate-test"
       - name: Build iOS app with Xcode
         run: |
           xcodebuild -version
@@ -189,6 +194,24 @@ jobs:
             exit 1
           fi
           grep -qx PASS "$data/Documents/lobby-probe.txt"
+          wait "$server_pid"
+          server_pid=""
+          rm -f "$port_file"
+          python3 Tests/lobby_probe_server.py "$port_file" spectate > "$RUNNER_TEMP/rmgk-spectate-probe.log" 2>&1 &
+          server_pid=$!
+          for attempt in {1..20}; do
+            [[ -s "$port_file" ]] && break
+            sleep 1
+          done
+          test -s "$port_file"
+          xcrun simctl terminate "$device" com.rmgk.emulator.ios || true
+          xcrun simctl launch "$device" com.rmgk.emulator.ios --probe-spectate "$(cat "$port_file")"
+          for attempt in {1..30}; do
+            [[ -f "$data/Documents/spectate-probe.txt" ]] && break
+            sleep 1
+          done
+          cat "$data/Documents/spectate-probe.txt" "$RUNNER_TEMP/rmgk-spectate-probe.log"
+          grep -qx PASS "$data/Documents/spectate-probe.txt"
           wait "$server_pid"
           server_pid=""
       - name: Archive the simulator app

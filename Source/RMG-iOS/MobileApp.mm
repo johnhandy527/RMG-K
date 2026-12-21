@@ -14,6 +14,10 @@
 
 #include <RMG-Core/CachedRomHeaderAndSettings.hpp>
 #include <RMG-Core/Core.hpp>
+#include <RMG-Core/Cheats.hpp>
+#include <RMG-Core/GameOptions.hpp>
+#include <RMG-Core/NetplaySave.hpp>
+#include <RMG-Core/RomSettings.hpp>
 #include <RMG-Core/Directories.hpp>
 #include <RMG-Core/Emulation.hpp>
 #include <RMG-Core/Error.hpp>
@@ -129,6 +133,7 @@ std::string traversalAddress()
     UIButton* _start;
     UIButton* _leave;
     UIButton* _stop;
+    UIButton* _watch;
     UIButton* _replays;
     UIButton* _recordReplays;
     NSURL* _replaysDirectory;
@@ -148,10 +153,16 @@ std::string traversalAddress()
     std::string _traversalAddress;
     std::uint64_t _nextP2PPing;
     std::uint64_t _directCompatibilityDeadline;
+    bool _probeSpectate;
+    bool _probeSpectateRequested;
+    bool _probeSpectateKeyframe;
     bool _probeLobby;
     bool _probeLobbyRequested;
     bool _lobbyMatch;
     bool _replayPlaying;
+    bool _watching;
+    bool _spectateCleanupPending;
+    NSString* _watchGame;
     bool _direct;
     bool _directPeer;
     bool _directModeKnown;
@@ -229,6 +240,7 @@ std::string traversalAddress()
     _choose = [self button:@"Open ROM" action:@selector(chooseROM)];
     _pickerOptions = [self button:@"Picker fixes" action:@selector(pickerOptions:)];
     _replays = [self button:@"Replays" action:@selector(showReplays)];
+    _watch = [self button:@"Watch live" action:@selector(watchLive:)];
     _recordReplays = [self button:@"" action:@selector(toggleReplayRecording)];
     [NSUserDefaults.standardUserDefaults registerDefaults:@{ @"RMGRecordKailleraReplays": @YES }];
     _play = [self button:@"Play offline" action:@selector(playOffline)];
@@ -249,7 +261,7 @@ std::string traversalAddress()
     address.spacing = 8;
     UIStackView* actions = [[UIStackView alloc] initWithArrangedSubviews:@[_choose, _pickerOptions, _play, _connect]];
     actions.distribution = UIStackViewDistributionFillEqually;
-    UIStackView* replayActions = [[UIStackView alloc] initWithArrangedSubviews:@[_recordReplays, _replays]];
+    UIStackView* replayActions = [[UIStackView alloc] initWithArrangedSubviews:@[_recordReplays, _replays, _watch]];
     replayActions.distribution = UIStackViewDistributionFillEqually;
     UIStackView* roomActions = [[UIStackView alloc] initWithArrangedSubviews:@[_host, _join, _start, _leave]];
     roomActions.distribution = UIStackViewDistributionFillEqually;
@@ -334,6 +346,16 @@ std::string traversalAddress()
     }
     if (success && [arguments containsObject:@"--probe-kaillera-rooms"]) [self probeKailleraRooms];
     if (success && [arguments containsObject:@"--probe-replays"]) [self probeReplays];
+    NSUInteger spectateIndex = [arguments indexOfObject:@"--probe-spectate"];
+    if (success && spectateIndex != NSNotFound && spectateIndex + 1 < arguments.count)
+    {
+        _probeSpectate = true;
+        _rom = "/dev/null"; _gameName = "Fixture"; _romMd5 = "0123456789abcdef0123456789abcdef";
+        _networkMode.selectedSegmentIndex = 2;
+        NSString* url = [NSString stringWithFormat:@"ws://127.0.0.1:%@/ws", arguments[spectateIndex + 1]];
+        [_lobby connectURL:url nickname:@"CIPlayer" romPath:@"/dev/null" romName:@"Fixture"
+                    romMD5:@"0123456789abcdef0123456789abcdef"];
+    }
     NSUInteger index = [arguments indexOfObject:@"--probe-lobby"];
     if (success && index != NSNotFound && index + 1 < arguments.count)
     {
@@ -607,6 +629,8 @@ std::string traversalAddress()
     _kailleraPresetButton.enabled = _initialized && !_connected && !_connecting && !_playing && !_importing;
     _browseServers.enabled = _initialized && !_connected && !_connecting && !_playing;
     _connect.hidden = directMode;
+    _watch.hidden = !lobbyMode;
+    _watch.enabled = lobbyMode && _connected && !_inRoom && !_playing && !_lobby.busy && !_importing;
     [_host setTitle:directMode ? (_direct && _hosting ? @"Copy code" : @"Host code") : @"Host room" forState:UIControlStateNormal];
     [_join setTitle:directMode ? @"Join code" : (lobbyMode ? @"Join room" : (_inRoom ? @"Room" : @"Rooms")) forState:UIControlStateNormal];
     [_start setTitle:directMode ? (_directReady ? @"Not ready" : @"Ready") : @"Start match" forState:UIControlStateNormal];
@@ -630,9 +654,9 @@ std::string traversalAddress()
         _choose.enabled = _initialized && !_playing && !_connected && !_connecting;
         _play.enabled = _choose.enabled && !_rom.empty();
         _server.enabled = _nickname.enabled = !_connected && !_connecting;
-        _connect.enabled = _initialized && !_connecting && !_playing && !_lobby.busy && (!_rom.empty() || _connected);
+        _connect.enabled = _initialized && !_connecting && !_playing && (!_lobby.busy || _lobby.spectating) && (!_rom.empty() || _connected);
         [_connect setTitle:_connected ? @"Disconnect" : @"Connect" forState:UIControlStateNormal];
-        _host.enabled = _join.enabled = _connected && !_inRoom && !_playing;
+        _host.enabled = _join.enabled = _connected && !_inRoom && !_playing && !_lobby.busy;
         _start.enabled = _connected && _inRoom && _hosting && !_playing;
         _leave.enabled = _connected && _inRoom && !_playing && !_lobby.busy;
         return;
@@ -1322,6 +1346,120 @@ std::string traversalAddress()
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+- (void)watchLive:(UIButton*)sender
+{
+    if (!_watch.enabled) return;
+    UIAlertController* picker = [UIAlertController alertControllerWithTitle:@"Live matches"
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary* room in _lobby.liveMatches)
+    {
+        NSNumber* matchId = room[@"matchId"];
+        if (![matchId isKindOfClass:NSNumber.class]) continue;
+        NSString* title = [room[@"name"] isKindOfClass:NSString.class] ? room[@"name"] : @"Match";
+        __weak MobileController* weakSelf = self;
+        [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            MobileController* controller = weakSelf;
+            if (controller && controller->_watch.enabled) [controller->_lobby watchMatch:matchId];
+        }]];
+    }
+    if (!_lobby.liveMatches.count) picker.message = @"No live matches match this ROM and build.";
+    [picker addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+    picker.popoverPresentationController.sourceView = sender;
+    picker.popoverPresentationController.sourceRect = sender.bounds;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)lobbySpectateBegin:(NSString*)game
+{
+    _spectateCleanupPending = true;
+    if (!_active || _playing || _rom.empty() || !game.length)
+    {
+        [_lobby stopSpectating];
+        return;
+    }
+    _watching = true;
+    _watchGame = [game copy];
+    _replayPlaying = true;
+    n02::resetStateMachine();
+    n02::activateMode(2);
+    CoreClearSpectateKeyframe();
+    if (!n02::playbackBeginStream()) [_lobby stopSpectating];
+    else _status.text = @"Buffering live replay…";
+    [self updateControls];
+}
+
+- (void)lobbySpectateData:(NSData*)data
+{
+    if (!_watching) return;
+    if (!n02::playbackAppendBytes(data.bytes, static_cast<int>(data.length)))
+    {
+        [_lobby stopSpectating];
+        return;
+    }
+    if (_probeSpectate && n02::playbackGetTotalFrames() >= n02::LIVE_REPLAY_BUFFER_FRAMES)
+    {
+        const BOOL pass = _probeSpectateKeyframe && n02::playbackHeaderReady() &&
+            n02::playbackGetTotalFrames() == n02::LIVE_REPLAY_BUFFER_FRAMES;
+        NSURL* documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        [(pass ? @"PASS\n" : @"FAIL\n") writeToURL:[documents URLByAppendingPathComponent:@"spectate-probe.txt"]
+            atomically:YES encoding:NSUTF8StringEncoding error:nullptr];
+        _probeSpectate = false;
+        [_lobby stopSpectating];
+    }
+}
+
+- (BOOL)lobbySpectateCanAcceptKeyframe
+{
+    return _watching && n02::playbackGetTotalFrames() == 0;
+}
+
+- (void)lobbySpectateKeyframe:(NSData*)data frame:(int)frame
+{
+    if (!_watching || !data.length || frame < 0) return;
+    if (_probeSpectate) _probeSpectateKeyframe = frame == 7 && data.length == 11;
+    CoreStageSpectateKeyframe(static_cast<const unsigned char*>(data.bytes), static_cast<int>(data.length), frame);
+}
+
+- (void)clearSpectateSession
+{
+    if (!_spectateCleanupPending) return;
+    _spectateCleanupPending = false;
+    CoreSetNetplayCheats({});
+    CoreClearNetplaySaveData();
+    CoreClearNetplayGameOptions();
+    CoreClearNetplayRomSettings();
+    CoreClearSpectateKeyframe();
+}
+
+- (void)lobbySpectateEnded:(NSString*)reason
+{
+    if (!_watching)
+    {
+        if (!_playing) [self clearSpectateSession];
+        _status.text = reason;
+        return;
+    }
+    _watching = false;
+    _watchGame = nil;
+    n02::playbackStopStream();
+    if (_playing)
+    {
+        _stopRequested = true;
+        if ((CoreIsEmulationRunning() || CoreIsEmulationPaused()) && CoreStopEmulation())
+            _stopRequested = false;
+    }
+    else
+    {
+        CoreMarkKailleraGameInactive();
+        [self clearSpectateSession];
+        n02::resetStateMachine();
+        n02::activateMode(1);
+        _replayPlaying = false;
+    }
+    _status.text = reason;
+    [self updateControls];
+}
+
 - (void)lobbyStatus:(NSString*)status
 {
     _status.text = status;
@@ -1335,6 +1473,11 @@ std::string traversalAddress()
 - (void)lobbyChanged
 {
     _connecting = false; _connected = _lobby.connected; _inRoom = _lobby.inRoom; _hosting = _lobby.hosting;
+    if (_probeSpectate && _connected && !_probeSpectateRequested && _lobby.liveMatches.count)
+    {
+        _probeSpectateRequested = true;
+        [_lobby watchMatch:_lobby.liveMatches.firstObject[@"matchId"]];
+    }
     if (_probeLobby && _connected && !_probeLobbyRequested)
     {
         _probeLobbyRequested = true;
@@ -1361,10 +1504,12 @@ std::string traversalAddress()
 
 - (void)startMatch:(NSString*)name player:(int)player players:(int)players
 {
-    if (!_active || _rom.empty() || bytes(name) != _gameName || player < 1 || player > players || players > 4 ||
+    const bool gameMatches = _watching ? [name isEqualToString:_watchGame] : bytes(name) == _gameName;
+    if (!_active || _rom.empty() || !gameMatches || player < 1 || player > players || players > 4 ||
         (_direct && (!_directPeer || !_directModeKnown || !_directGameMatches || !_directPeerCompatible)))
     {
         CoreEndKailleraGame();
+        if (_watching) [_lobby stopSpectating];
         _status.text = @"Could not start: the room must use the currently open ROM.";
         return;
     }
@@ -1413,6 +1558,7 @@ std::string traversalAddress()
 
 - (void)finishGame:(NSString*)error online:(BOOL)online
 {
+    if (_watching) [_lobby stopSpectating];
     if (_lobbyMatch) { [_lobby finishMatch]; _lobbyMatch = false; }
     else if (online)
     {
@@ -1422,9 +1568,11 @@ std::string traversalAddress()
     if (_replayPlaying)
     {
         _replayPlaying = false;
+        CoreClearSpectateKeyframe();
         n02::activateMode(1);
     }
     _playing = _stopRequested = false;
+    [self clearSpectateSession];
     if (_direct) _directReady = false;
     _stop.hidden = _game.hidden = YES;
     _menuScroll.hidden = NO;
@@ -1436,6 +1584,7 @@ std::string traversalAddress()
 
 - (void)stopGame
 {
+    if (_watching) { [_lobby stopSpectating]; return; }
     if (_playing)
     {
         _stopRequested = true;
@@ -1455,6 +1604,10 @@ std::string traversalAddress()
         [_lobby tick];
         if (_lobbyMatch && CoreIsEmulationRunning()) [_lobby notifyStarted];
     }
+    // A header can arrive before its keyframe. Wait for the input tail so a
+    // staged keyframe is visible before the emulation thread's first poll.
+    if (_watching && !_playing && !_probeSpectate && n02::playbackGetTotalFrames() > 0)
+        n02::processStateMachineStep();
     if (_playing)
     {
         if (_stopRequested && (CoreIsEmulationRunning() || CoreIsEmulationPaused()) && CoreStopEmulation())
@@ -1483,6 +1636,7 @@ std::string traversalAddress()
     MobileVideoSetActive(active);
     if (!active)
     {
+        if (_lobby.spectating) [_lobby stopSpectating];
         [self stopGame];
         if (_direct && !_playing) [self endDirect];
         if (_networkMode.selectedSegmentIndex == 2 && !_playing) [_lobby disconnect];

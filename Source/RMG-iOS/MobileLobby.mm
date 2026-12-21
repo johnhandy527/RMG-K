@@ -2,6 +2,7 @@
 
 #include "LobbyManifest.hpp"
 #include "LobbySync.hpp"
+#include "MobileSpectate.hpp"
 #include <RMG-Core/LobbyIce.hpp>
 #include <RMG-Core/GameOptions.hpp>
 #include <RMG-Core/Version.hpp>
@@ -41,6 +42,10 @@ std::string version() { return ("I:" + CoreGetVersion()).substr(0, 32); }
 struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = false; };
 }
 
+@interface MobileLobby ()
+- (void)endSpectating:(NSString*)reason notifyServer:(BOOL)notifyServer;
+@end
+
 @implementation MobileLobby
 {
     NSURLSessionWebSocketTask* _socket;
@@ -55,6 +60,10 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
     std::vector<MatchPeer> _matchPeers;
     std::unique_ptr<LobbySync> _sync;
     std::uint64_t _userId, _roomId, _hostId, _matchId, _nextHeartbeat, _matchDeadline, _connectDeadline;
+    std::uint64_t _spectateId, _spectateOffset, _spectateDeadline;
+    NSString* _spectateGame;
+    MobileSpectateKeyframe _spectateKeyframe;
+    bool _spectateArmed;
     int _prediction, _pacing, _player;
     bool _connected, _inRoom, _hosting, _matchWaiting, _matchActive, _matchReported;
 }
@@ -62,7 +71,8 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
 - (BOOL)connected { return _connected; }
 - (BOOL)inRoom { return _inRoom; }
 - (BOOL)hosting { return _hosting; }
-- (BOOL)busy { return _matchWaiting || _matchActive; }
+- (BOOL)busy { return _matchWaiting || _matchActive || _spectateId != 0; }
+- (BOOL)spectating { return _spectateId != 0; }
 
 - (NSArray<NSDictionary*>*)rooms
 {
@@ -79,6 +89,25 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
             boolean(room[@"wiredOnly"]) || number(room[@"maxPing"]) > 0 ||
             number(room[@"players"]) >= number(room[@"maxPlayers"]) ||
             ![string(room[@"state"]) isEqualToString:@"waiting"]) continue;
+        [matches addObject:room];
+    }
+    return matches;
+}
+
+- (NSArray<NSDictionary*>*)liveMatches
+{
+    NSMutableArray* matches = [NSMutableArray array];
+    for (id item in _roomList)
+    {
+        NSDictionary* room = dict(item);
+        const auto host = _versions.find(number(room[@"hostId"]));
+        const auto rom = dict(room[@"rom"]);
+        if (host == _versions.end() || host->second != version() ||
+            !string(rom[@"md5"]).length ||
+            [string(rom[@"md5"]) caseInsensitiveCompare:_romMd5] != NSOrderedSame ||
+            ![string(room[@"state"]) isEqualToString:@"in_game"] ||
+            !boolean(room[@"broadcasting"]) || !number(room[@"matchId"]) ||
+            boolean(room[@"private"]) || boolean(room[@"hasPassword"])) continue;
         [matches addObject:room];
     }
     return matches;
@@ -101,6 +130,7 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
     _rom = std::filesystem::path(bytes(path));
     _roomList = @[];
     _socket = [NSURLSession.sharedSession webSocketTaskWithURL:endpoint];
+    _socket.maximumMessageSize = 2 * 1024 * 1024;
     _connectDeadline = nowMillis() + 15000;
     [_socket resume];
     [self receiveNext:_socket];
@@ -156,6 +186,7 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
     [_socket cancelWithCloseCode:NSURLSessionWebSocketCloseCodeGoingAway reason:nil];
     _socket = nil;
     _connected = false;
+    if (_spectateId) [self endSpectating:@"Lobby connection closed." notifyServer:NO];
     if (!_matchActive)
     {
         LobbyIce::reset(); _icePeers.clear(); _generations.clear(); _versions.clear(); _roomList = @[];
@@ -168,6 +199,7 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
 - (void)disconnect
 {
     if (_matchActive) return;
+    if (_spectateId) [self stopSpectating];
     if (_inRoom) [self leaveRoom];
     [_socket cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
     _socket = nil;
@@ -248,6 +280,55 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
         _roomId = _hostId = 0; _inRoom = _hosting = _matchWaiting = false; _sync.reset();
         [self.delegate lobbyStatus:@"Left the rollback room."]; [self.delegate lobbyChanged];
     }
+    else if ([type isEqualToString:@"SPECTATE_BEGIN"])
+    {
+        if (!_spectateId || number(data[@"matchId"]) != _spectateId || _spectateArmed) return;
+        NSData* manifest = [[NSData alloc] initWithBase64EncodedString:string(data[@"manifest"]) options:0];
+        if (!manifest.length || manifest.length > 512 * 1024 ||
+            !lobbyApplyManifest(std::string(static_cast<const char*>(manifest.bytes), manifest.length), ""))
+        { [self endSpectating:@"Invalid live replay settings." notifyServer:YES]; return; }
+        _spectateArmed = true;
+        _spectateDeadline = nowMillis() + 30000;
+        [self.delegate lobbySpectateBegin:_spectateGame];
+    }
+    else if ([type isEqualToString:@"SPECTATE_DATA"])
+    {
+        if (!_spectateId || number(data[@"matchId"]) != _spectateId || !_spectateArmed) return;
+        NSData* chunk = [[NSData alloc] initWithBase64EncodedString:string(data[@"data"]) options:0];
+        id offset = data[@"offset"];
+        if (_spectateKeyframe.pending() || !chunk.length || chunk.length > 1024 * 1024 ||
+            (offset && (![offset isKindOfClass:NSNumber.class] ||
+                [offset doubleValue] != static_cast<double>(_spectateOffset))))
+        { [self endSpectating:@"Invalid or missing live replay data." notifyServer:YES]; return; }
+        _spectateOffset += chunk.length;
+        _spectateDeadline = nowMillis() + 30000;
+        [self.delegate lobbySpectateData:chunk];
+    }
+    else if ([type isEqualToString:@"SPECTATE_KEYFRAME"])
+    {
+        if (!_spectateId || number(data[@"matchId"]) != _spectateId || !_spectateArmed) return;
+        NSData* chunk = [[NSData alloc] initWithBase64EncodedString:string(data[@"data"]) options:0];
+        if (![self.delegate lobbySpectateCanAcceptKeyframe]) return;
+        if (!chunk.length || ![data[@"frame"] isKindOfClass:NSNumber.class] ||
+            ![data[@"chunkIndex"] isKindOfClass:NSNumber.class] ||
+            ![data[@"chunkCount"] isKindOfClass:NSNumber.class])
+        { [self endSpectating:@"Invalid live replay keyframe." notifyServer:YES]; return; }
+        _spectateDeadline = nowMillis() + 30000;
+        const int frame = [data[@"frame"] intValue];
+        std::vector<unsigned char> decoded;
+        auto result = _spectateKeyframe.append(frame, [data[@"chunkIndex"] intValue],
+            [data[@"chunkCount"] intValue], chunk.bytes, chunk.length, decoded);
+        if (result == MobileSpectateKeyframe::Result::Invalid)
+        { [self endSpectating:@"Invalid live replay keyframe." notifyServer:YES]; return; }
+        if (result == MobileSpectateKeyframe::Result::Complete)
+            [self.delegate lobbySpectateKeyframe:[NSData dataWithBytes:decoded.data() length:decoded.size()] frame:frame];
+    }
+    else if ([type isEqualToString:@"SPECTATE_END"] || [type isEqualToString:@"SPECTATE_FAIL"])
+    {
+        if (_spectateId && number(data[@"matchId"]) == _spectateId)
+            [self endSpectating:string(data[@"reason"]).length ? string(data[@"reason"]) : @"Live replay ended."
+                   notifyServer:NO];
+    }
     else if ([type isEqualToString:@"ICE_SIGNAL"]) [self receiveSignal:data];
     else if ([type isEqualToString:@"MATCH_BEGIN"]) [self beginMatch:data];
 }
@@ -320,6 +401,41 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
     for (NSDictionary* room in self.rooms) if ([room[@"id"] isEqual:roomId]) { found = YES; break; }
     if (found) [self send:@"ROOM_JOIN" data:@{ @"roomId": roomId } id:nil];
 }
+- (void)watchMatch:(NSNumber*)matchId
+{
+    if (!_connected || _inRoom || self.busy || !number(matchId)) return;
+    for (NSDictionary* room in self.liveMatches)
+    {
+        if (number(room[@"matchId"]) != number(matchId)) continue;
+        _spectateId = number(matchId);
+        _spectateOffset = 0;
+        _spectateDeadline = nowMillis() + 15000;
+        _spectateArmed = false;
+        _spectateKeyframe.clear();
+        _spectateGame = [string(dict(room[@"rom"])[@"name"]) copy];
+        [self send:@"SPECTATE_START" data:@{ @"matchId": matchId } id:nil];
+        [self.delegate lobbyStatus:@"Connecting to live replay…"];
+        [self.delegate lobbyChanged];
+        return;
+    }
+    [self.delegate lobbyStatus:@"That live replay is no longer available."];
+}
+
+- (void)endSpectating:(NSString*)reason notifyServer:(BOOL)notifyServer
+{
+    if (!_spectateId) return;
+    const auto oldId = _spectateId;
+    _spectateId = _spectateOffset = 0;
+    _spectateGame = nil;
+    _spectateArmed = false;
+    _spectateKeyframe.clear();
+    if (notifyServer) [self send:@"SPECTATE_STOP" data:@{ @"matchId": @(oldId) } id:nil];
+    [self.delegate lobbySpectateEnded:reason];
+    [self.delegate lobbyChanged];
+}
+
+- (void)stopSpectating { [self endSpectating:@"Live replay stopped." notifyServer:YES]; }
+
 - (void)leaveRoom { if (_inRoom) [self send:@"ROOM_LEAVE" data:@{} id:nil]; }
 - (void)startRoom { if (_inRoom && _hosting && !_matchWaiting && !_matchActive) [self send:@"ROOM_START" data:@{} id:nil]; }
 
@@ -388,6 +504,10 @@ struct MatchPeer { std::uint64_t user = 0, peer = 0; int slot = 0; bool ice = fa
     {
         [self connectionFailed:[NSError errorWithDomain:@"RMG-K" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Lobby connection timed out."}]];
         return;
+    }
+    if (_spectateId && now >= _spectateDeadline)
+    {
+        [self endSpectating:@"Live replay connection timed out." notifyServer:YES];
     }
     if (_connected && now >= _nextHeartbeat)
     {

@@ -4,11 +4,17 @@
 
 ## Watch a GekkoNet match live
 
-1. On Windows or Linux, add the matching ROM to RMG-K's ROM library and open **Netplay > Rollback Lobby**.
-2. The host creates a room and turns on **Allow spectators**, then starts the match.
-3. A viewer connects to the same lobby and chooses **Watch** on the live match. The viewer needs the same ROM; the lobby looks it up by its MD5 when available.
+<!-- coderabbit-ai-generated:v1 -->
 
-Use matching RMG-K builds. A desktop host broadcasts the live replay; the current iOS lobby can neither broadcast nor watch it. For Apple-compatible matches, desktop players should launch with `--kaillera-apple-crossplay`.
+<!-- coderabbit-ai-generated-section:v1:924f932e9d10c8ff6aa0649906481609d78a926f419f1f26b565511d41359352 -->
+
+1. The Windows or Linux host adds the ROM to RMG-K's library, opens **Netplay > Rollback Lobby**, and creates a room with **Allow spectators** enabled.
+2. The host starts the match. A viewer connects to the same lobby with the same ROM and matching RMG-K build.
+3. On Windows or Linux, select **Watch** on the live match. On iOS, open the same ROM, choose **Rollback**, connect, and tap **Watch live**.
+
+The host needs a desktop build to broadcast. On iOS, the match must be public, have no password, and match the selected ROM and build. For Apple-compatible matches, desktop players should launch with `--kaillera-apple-crossplay`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Save Kaillera matches
 

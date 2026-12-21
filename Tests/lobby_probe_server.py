@@ -71,7 +71,31 @@ with socket.socket() as server:
         data = hello['data']
         assert data['username'] == 'CIPlayer' and data['iceSupported'] is True
         send(conn, 'HELLO_OK', {'userId': 1, 'ice': {'stun': {'host': '127.0.0.1', 'port': 3478}}})
-        send(conn, 'PRESENCE_FULL', {'users': [{'id': 1, 'clientVersion': data['clientVersion']}]})
+        users = [{'id': 1, 'clientVersion': data['clientVersion']}]
+        if len(sys.argv) > 2 and sys.argv[2] == 'spectate':
+            users.append({'id': 2, 'clientVersion': data['clientVersion']})
+            send(conn, 'PRESENCE_FULL', {'users': users})
+            send(conn, 'ROOM_LIST', {'rooms': [{'id': 7, 'hostId': 2, 'name': 'Live fixture',
+                'state': 'in_game', 'broadcasting': True, 'matchId': 99,
+                'rom': {'name': 'Fixture', 'md5': data['romHashes'][0]}}]})
+            while receive(conn)['type'] != 'SPECTATE_START':
+                pass
+            cheats = b'RMGKCHT1' + struct.pack('<I', 0)
+            manifest = b'RMGKPMAN' + struct.pack('<III', 1, 1, len(cheats)) + cheats
+            send(conn, 'SPECTATE_BEGIN', {'matchId': 99, 'manifest': base64.b64encode(manifest).decode()})
+            send(conn, 'SPECTATE_KEYFRAME', {'matchId': 99, 'frame': 7, 'chunkIndex': 0,
+                'chunkCount': 1, 'data': base64.b64encode(b'probe-state').decode()})
+            header = bytearray(400)
+            header[:4] = b'KRC1'
+            header[132:140] = b'Fixture\0'
+            header[264:272] = struct.pack('<II', 1, 2)
+            frames = (b'\x12\x08\x00' + b'\0' * 8) * 120
+            send(conn, 'SPECTATE_DATA', {'matchId': 99, 'offset': 0,
+                'data': base64.b64encode(header + frames).decode()})
+            while receive(conn)['type'] != 'SPECTATE_STOP':
+                pass
+            sys.exit(0)
+        send(conn, 'PRESENCE_FULL', {'users': users})
         send(conn, 'ROOM_LIST', {'rooms': []})
         while True:
             message = receive(conn)
