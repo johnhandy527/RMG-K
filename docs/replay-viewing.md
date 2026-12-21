@@ -19,3 +19,4 @@ The host needs a desktop build to broadcast. On iOS, the match must be public, h
 ## Save Kaillera matches
 
 Kaillera server rooms record locally. See [Kaillera match recordings](kaillera-replays.md) for how to enable recording and play the saved `.krec` files on iOS, Windows, or Linux.
+<!-- Trigger Apple build -->
