@@ -96,7 +96,7 @@ jobs:
       - name: Check Kaillera room compatibility
         if: matrix.sdk == 'iphoneos'
         run: |
-          c++ -std=c++20 -Wall -Wextra -Werror Tests/KailleraRooms.cpp Source/RMG-iOS/KailleraRooms.cpp -o "$RUNNER_TEMP/kaillera-rooms-test"
+          c++ -std=c++17 -Wall -Wextra -Werror Tests/KailleraRooms.cpp Source/RMG-iOS/KailleraRooms.cpp -o "$RUNNER_TEMP/kaillera-rooms-test"
           "$RUNNER_TEMP/kaillera-rooms-test"
       - name: Check replay metadata
         if: matrix.sdk == 'iphoneos'

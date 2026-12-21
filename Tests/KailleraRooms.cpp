@@ -22,6 +22,13 @@ int main()
     assert(roomCompatibility(room, "Game", "RMG-K local [Interpreter]", 3) == KailleraRoomCompatibility::DifferentBuild);
     assert(!kailleraCanConfirmExternalRoom(3, "RMG-K different"));
     assert(!kailleraCanConfirmExternalRoom(3, ""));
+    static_assert(!kailleraCanConfirmExternalRoom(3, "RMG-K"));
+    static_assert(!kailleraCanConfirmExternalRoom(3, "RMG-K "));
+    static_assert(!kailleraCanConfirmExternalRoom(3, " [Interpreter]"));
+    static_assert(!kailleraCanConfirmExternalRoom(3, "Other [Interpreter]"));
+    static_assert(kailleraCanConfirmExternalRoom(3, "RMG-KX"));
+    static_assert(kailleraCanConfirmExternalRoom(3, "Other [Interpreter] extra"));
+    static_assert(!kailleraCanConfirmExternalRoom(0, "External"));
     static_assert(kailleraConnectionType(0) == 1);
     static_assert(kailleraConnectionType(1) == 1);
     static_assert(kailleraConnectionType(3) == 3);

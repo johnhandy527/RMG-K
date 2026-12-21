@@ -28,6 +28,9 @@ constexpr char kailleraConnectionType(int preset)
 // guarantee. Keep RMG-K's own build and CPU-mode distinctions intact.
 constexpr bool kailleraCanConfirmExternalRoom(int preset, std::string_view emulator)
 {
+    constexpr std::string_view prefix = "RMG-K ";
+    constexpr std::string_view suffix = " [Interpreter]";
     return kailleraNormalizePreset(preset) != 0 && !emulator.empty() &&
-        emulator != "RMG-K" && !emulator.starts_with("RMG-K ") && !emulator.ends_with(" [Interpreter]");
+        emulator != "RMG-K" && emulator.substr(0, prefix.size()) != prefix &&
+        (emulator.size() < suffix.size() || emulator.substr(emulator.size() - suffix.size()) != suffix);
 }
